@@ -33,12 +33,15 @@ Links
 
 ## Changelog
 
-### 2.4.5 (Preview)
+### 2.4.5
 - Patch fixes:
     - Fix for Blender 4.5 - 5.1 normal map nodes.
 - Fix to Empty transform based props import and export.
 - Updated convert generic to use Empty transform based props.
 - Updated motion blending for new prop structure.
+- Updated DataLink sequence and pose for new prop structure.
+    - Note: sending sequence and pose back to CC/iC is not quite right yet.
+- Fix to Blender 5.3 FaceRig generation error.
 
 ### 2.4.4
 - Detects newly introduced object name duplication suffix on accessories.
