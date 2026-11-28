@@ -1855,8 +1855,6 @@ def fix_envelope_lips(chr_cache, rig, obj):
     else:
         return
 
-    utils.log_info(f"#################### Fixing Lips {chr_cache.generation}")
-
     upper_jaw_groups = []
     lower_jaw_groups = []
     for vg in obj.vertex_groups:
@@ -2665,7 +2663,7 @@ def adv_retarget_remove_pair(op, chr_cache, no_drivers=False):
         utils.unhide(rigify_rig)
         if rigutils.select_rig(rigify_rig):
             for rigify_bone_name in rigify_mapping_data.RETARGET_RIGIFY_BONES:
-                bones.clear_constraints(rigify_rig, rigify_bone_name)
+                bones.clear_rig_constraints(rigify_rig, rigify_bone_name)
 
     # remove the retarget rig
     if utils.object_exists(retarget_rig):
@@ -3152,7 +3150,7 @@ def clear_drivers_and_constraints(rig, clear_child_objects=True, objects=None):
     # remove all constraints
     if rigutils.select_rig(rig):
         for pose_bone in rig.pose.bones:
-            bones.clear_constraints(rig, pose_bone.name)
+            bones.clear_rig_constraints(rig, pose_bone.name)
             pose_bone.custom_shape = None
 
     if clear_child_objects:

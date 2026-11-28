@@ -67,6 +67,7 @@ class OpCodes(IntEnum):
     MOTION = 240
     REQUEST = 250
     CONFIRM = 251
+    RELINK = 300
 
 
 VISEME_NAME_MAP = {
@@ -332,19 +333,21 @@ class LinkActor():
                         self.shape_keys[key.name] = key
 
     def get_sequence_objects(self):
-        objects = []
-        non_sequence_objects = []
+        prop_objects = []
+        armature_objects = []
+        key_objects = []
         chr_cache = self.get_chr_cache()
+        rig = chr_cache.get_primary_object()
         if chr_cache:
-            all_objects = chr_cache.get_all_objects(include_armature=False,
-                                                    include_children=True,
-                                                    of_type="MESH")
+            all_objects = utils.get_child_objects(rig)
             for obj in all_objects:
-                if self.object_has_sequence_shape_keys(obj):
-                    objects.append(obj)
-                else:
-                    non_sequence_objects.append(obj)
-        return objects, non_sequence_objects
+                if obj.type == "ARMATURE":
+                    armature_objects.append(obj)
+                if obj.type == "MESH" and self.object_has_sequence_shape_keys(obj):
+                    key_objects.append(obj)
+                if (obj.type == "MESH" or obj.type == "EMPTY") and obj.parent not in armature_objects:
+                    prop_objects.append(obj)
+        return prop_objects, armature_objects, key_objects, all_objects
 
     def set_template(self, actor_data: dict):
         self.set_id_tree(actor_data.get("bones"),
@@ -367,13 +370,13 @@ class LinkActor():
         self.skin_meshes = skin_meshes
 
     def set_id_tree(self, bones, ids, id_tree):
-        arm = self.get_armature()
+        root_obj = self.get_primary_object()
         if self.is_rigified():
-            arm = None
+            root_obj = None
         if bones and ids and id_tree:
             self.bones = bones
             self.ids = ids
-            self.id_tree, self.id_map = cc.convert_id_tree(arm, id_tree)
+            self.id_tree, self.id_map = cc.convert_id_tree(root_obj, id_tree)
             self.meshes = [ id_def["name"] for id_def in self.id_map.values() if id_def["mesh"] ]
             cc.confirm_bone_order(bones, ids, self.id_map)
         else:
@@ -422,7 +425,7 @@ class LinkActor():
     def ready(self, require_cache=True):
         if require_cache and not self.cache:
             return False
-        return (self.actor_cache and self.get_armature()) or self.object
+        return (self.actor_cache and self.get_primary_object()) or self.object
 
     def is_rigified(self):
         chr_cache = self.get_chr_cache()
@@ -459,9 +462,15 @@ class LinkActor():
         if actor_type == "LIGHT" or actor_type == "CAMERA":
             return True
         else:
-            chr_cache = self.get_chr_cache()
-            if chr_cache:
-                return chr_cache.get_armature() is not None
+            if actor_type == "AVATAR":
+                chr_cache = self.get_chr_cache()
+                if chr_cache:
+                    return chr_cache.get_armature() is not None
+            elif actor_type == "PROP":
+                chr_cache = self.get_chr_cache()
+                if chr_cache:
+                    return chr_cache.get_empty() is not None
+
         return False
 
 class LinkData():
@@ -650,7 +659,7 @@ def RLFA(f):
     return f + 1
 
 
-def make_datalink_import_rig(actor: LinkActor, objects: list):
+def make_datalink_import_rig(actor: LinkActor, armature_objects: list, key_objects: list):
     """Creates or re-uses and existing datalink pose rig for the character.
        This uses a pre-generated character template (list of bones in the character)
        sent from CC/iC to avoid encoding the bone names into the pose data stream."""
@@ -662,7 +671,7 @@ def make_datalink_import_rig(actor: LinkActor, objects: list):
         utils.log_error(f"make_datalink_import_rig - Invalid Actor cache: {actor.name}")
         return None
     # get character armature
-    chr_rig = actor.get_armature()
+    chr_rig = actor.get_primary_object()
     if not chr_rig:
         utils.log_error(f"make_datalink_import_rig - Invalid Actor armature: {actor.name}")
         return None
@@ -679,54 +688,65 @@ def make_datalink_import_rig(actor: LinkActor, objects: list):
         #utils.log_info(f"Using existing datalink transfer rig: {chr_cache.rig_datalink_rig.name}")
         # add child proxy objects
         for obj in utils.get_child_meshes(chr_cache.rig_datalink_rig):
-            if obj not in objects:
-                objects.append(obj)
+            if obj not in key_objects:
+                key_objects.append(obj)
         utils.restore_render_visibility_state(RV)
         return chr_cache.rig_datalink_rig
 
     rig_name = f"{chr_cache.get_name()}_Link_Rig"
     utils.log_info(f"Creating datalink transfer rig: {rig_name}")
 
-    # create pose armature
-    datalink_rig = utils.get_armature(rig_name)
-    if not datalink_rig:
-        datalink_rig = utils.create_reuse_armature(rig_name)
-        chr_rig = chr_cache.get_armature()
-        chr_collections = utils.get_object_scene_collections(chr_rig)
-        utils.move_object_to_scene_collections(datalink_rig, chr_collections)
-        edit_bone: bpy.types.EditBone
-        arm: bpy.types.Armature = datalink_rig.data
-        rig_bones = []
-        if utils.edit_mode_to(datalink_rig):
-            while len(datalink_rig.data.edit_bones) > 0:
-                datalink_rig.data.edit_bones.remove(datalink_rig.data.edit_bones[0])
-            for i, id in enumerate(actor.ids):
-                if id in actor.id_map:
-                    id_def = actor.id_map[id]
-                    if not id_def["mesh"]:
-                        edit_bone = arm.edit_bones.new(id_def["name"])
-                        rig_bones.append(id_def["name"])
-                        edit_bone.head = Vector((0,0,0))
-                        edit_bone.tail = Vector((0,1,0))
-                        edit_bone.align_roll(Vector((0,0,1)))
-                        edit_bone.length = 0.1
+    # create pose armature, remove anything existing with the name
+    rig = utils.get_armature(rig_name)
+    if rig:
+        utils.delete_armature_object(rig)
 
-        utils.object_mode_to(datalink_rig)
-        datalink_rig.show_in_front = False
-        datalink_rig.data.display_type = "STICK"
+    datalink_rig = utils.create_reuse_armature(rig_name)
+    chr_rig = chr_cache.get_primary_object()
+    chr_collections = utils.get_object_scene_collections(chr_rig)
+    utils.move_object_to_scene_collections(datalink_rig, chr_collections)
+    edit_bone: bpy.types.EditBone
+    arm: bpy.types.Armature = datalink_rig.data
+    rig_bones = []
+    #utils.json_dumps(actor.id_map)
+    if utils.edit_mode_to(datalink_rig):
+        while len(datalink_rig.data.edit_bones) > 0:
+            datalink_rig.data.edit_bones.remove(datalink_rig.data.edit_bones[0])
+        for i, id in enumerate(actor.ids):
+            if id in actor.id_map:
+                id_def = actor.id_map[id]
+                if id_def["mesh"]:
+                    continue # skinned meshes are not transform driven
+                #print(f"datalink bone: {id_def['name']} {id}")
+                edit_bone = arm.edit_bones.new(id_def["name"])
+                rig_bones.append(id_def["name"])
+                edit_bone.head = Vector((0,0,0))
+                edit_bone.tail = Vector((0,1,0))
+                edit_bone.align_roll(Vector((0,0,1)))
+                edit_bone.length = 0.1
 
-        # constrain character armature if not rigified
-        if not chr_cache.rigified:
-            for i, rig_bone_name in enumerate(rig_bones):
-                sk_bone_name = actor.bones[i]
-                chr_bone_name = bones.find_target_bone_name(chr_rig, rig_bone_name)
-                if chr_bone_name:
-                    bones.add_copy_location_constraint(datalink_rig, chr_rig, rig_bone_name, chr_bone_name)
-                    bones.add_copy_rotation_constraint(datalink_rig, chr_rig, rig_bone_name, chr_bone_name)
-                    bones.add_copy_scale_constraint(datalink_rig, chr_rig, rig_bone_name, chr_bone_name)
-                else:
-                    utils.log_warn(f"Could not find target bone for: {rig_bone_name} in character rig!")
-        utils.safe_set_action(datalink_rig, None)
+    utils.object_mode_to(datalink_rig)
+    datalink_rig.show_in_front = False
+    datalink_rig.data.display_type = "STICK"
+
+    # constrain character armature if not rigified
+    if not chr_cache.rigified:
+        for i, rig_bone_name in enumerate(rig_bones):
+            sk_bone_name = actor.bones[i]
+            target_rig, target_bone_name = bones.find_target_bone_name_in_rigs(armature_objects, rig_bone_name)
+            if target_bone_name:
+                bones.add_copy_location_constraint(datalink_rig, target_rig, rig_bone_name, target_bone_name, suffix="DataLinkImport")
+                bones.add_copy_rotation_constraint(datalink_rig, target_rig, rig_bone_name, target_bone_name, suffix="DataLinkImport")
+                bones.add_copy_scale_constraint(datalink_rig, target_rig, rig_bone_name, target_bone_name, suffix="DataLinkImport")
+                continue
+            target_obj = utils.find_child_object(chr_rig, rig_bone_name)
+            if target_obj:
+                bones.add_copy_location_constraint(datalink_rig, target_obj, rig_bone_name, None, to_obj=True, suffix="DataLinkImport")
+                bones.add_copy_rotation_constraint(datalink_rig, target_obj, rig_bone_name, None, to_obj=True, suffix="DataLinkImport")
+                bones.add_copy_scale_constraint(datalink_rig, target_obj, rig_bone_name, None, to_obj=True, suffix="DataLinkImport")
+                continue
+            utils.log_warn(f"Could not find constraint target for: {rig_bone_name} in actor rig!")
+    utils.safe_set_action(datalink_rig, None)
 
     utils.object_mode_to(datalink_rig)
     utils.hide(datalink_rig)
@@ -745,7 +765,7 @@ def make_datalink_import_rig(actor: LinkActor, objects: list):
                                                  source_rig=datalink_rig,
                                                  source_action=None,
                                                  to_original_rig=True,
-                                                 objects=objects,
+                                                 objects=key_objects,
                                                  shape_keys=actor.expressions)
 
     utils.restore_render_visibility_state(RV)
@@ -755,19 +775,21 @@ def make_datalink_import_rig(actor: LinkActor, objects: list):
 def remove_datalink_import_rig(actor: LinkActor, apply_constraints=False):
     if actor:
         chr_cache = actor.get_chr_cache()
-        chr_rig = actor.get_armature()
+        chr_rig = actor.get_primary_object()
+        prop_objects, armature_objects, key_objects, all_objects = actor.get_sequence_objects()
 
         RV = utils.store_render_visibility_state(chr_rig)
         utils.unhide(chr_rig)
 
-        if apply_constraints and chr_rig:
-            if utils.set_active_object(chr_rig):
-                if utils.pose_mode_to(chr_rig):
-                    action, slot = utils.safe_get_action_slot(chr_rig)
-                    utils.safe_set_action(chr_rig, None)
+        poses = {}
+        if apply_constraints and armature_objects:
+            for arm in armature_objects:
+                if utils.set_active_object(arm) and utils.pose_mode_to(arm):
+                    action, slot = utils.safe_get_action_slot(arm)
+                    utils.safe_set_action(arm, None)
                     bpy.ops.pose.visual_transform_apply()
-                    pose = bones.copy_pose(chr_rig)
-                    utils.safe_set_action(chr_rig, action, slot=slot)
+                    poses[arm.name] = bones.copy_pose(arm)
+                    utils.safe_set_action(arm, action, slot=slot)
 
         if utils.object_exists_is_armature(chr_cache.rig_datalink_rig):
 
@@ -778,19 +800,24 @@ def remove_datalink_import_rig(actor: LinkActor, apply_constraints=False):
                     rigutils.restore_ik_stretch(actor.ik_store)
 
             else:
-                # remove all contraints on the character rig
-                if utils.object_exists(chr_rig):
-                    if utils.object_mode_to(chr_rig):
-                        for pose_bone in chr_rig.pose.bones:
-                            bones.clear_constraints(chr_rig, pose_bone.name)
+                # remove all DataLinkImport contraints on the character rig(s)
+                for obj in (prop_objects + key_objects + armature_objects):
+                    if utils.object_mode_to(obj):
+                        bones.clear_constraints(obj, suffix="DataLinkImport")
+
+                for arm in armature_objects:
+                    if utils.object_mode_to(arm):
+                        for pose_bone in arm.pose.bones:
+                            bones.clear_rig_constraints(arm, pose_bone.name, suffix="DataLinkImport")
 
             utils.delete_armature_object(chr_cache.rig_datalink_rig)
             chr_cache.rig_datalink_rig = None
 
-        if apply_constraints and chr_rig:
-            if utils.set_active_object(chr_rig):
-                if utils.pose_mode_to(chr_rig):
-                    bones.paste_pose(chr_rig, pose)
+        if apply_constraints and poses:
+            for arm_name, pose in poses.items():
+                arm = bpy.data.objects[arm_name]
+                if utils.set_active_object(arm) and utils.pose_mode_to(arm):
+                    bones.paste_pose(arm, pose)
 
         #rigging.reset_shape_keys(chr_cache)
         utils.restore_render_visibility_state(RV)
@@ -882,7 +909,8 @@ def get_datalink_rig_action(rig, motion_id=None, rig_map=None):
     action_name = rigutils.make_armature_action_name(rig_id, motion_id, LINK_DATA.motion_prefix)
     action = bpy.data.actions.new(action_name)
     slot, channel = rigutils.add_action_ob_slot_channelbag(action, rig, rig_map=rig_map)
-    print(rig, action, slot, channel)
+    base_root_name = utils.strip_name(rig.name)
+    utils.set_prop(action, "rl_root_name", base_root_name)
     utils.safe_set_action(rig, action, slot=slot)
     action.use_fake_user = LINK_DATA.use_fake_user
     return action
@@ -974,10 +1002,11 @@ def prep_pose_actor(actor: LinkActor, start_frame, end_frame):
             utils.safe_set_action(actor.object, None)
             utils.safe_set_action(actor.object.data, None)
 
-    elif actor and actor.get_chr_cache():
+
+    elif actor and actor.get_chr_cache() and (actor.get_type() == "AVATAR" or actor.get_type() == "PROP"):
 
         # create keyframe cache for avatar or prop animation sequences
-        rig = actor.get_armature()
+        rig = actor.get_primary_object()
 
         # store current actions for replacing or mixing
         actor.action_store_id = props.store_actions(rig)
@@ -985,8 +1014,17 @@ def prep_pose_actor(actor: LinkActor, start_frame, end_frame):
         if not rig:
             utils.log_error(f"Actor: {actor.name} invalid rig!")
             return
-        objects, none_objects = actor.get_sequence_objects()
+
+        prop_objects, armature_objects, key_objects, all_objects = actor.get_sequence_objects()
+        armatures = [rig] if rig.type == "ARMATURE" else []
+        armatures += armature_objects
+        objects = [rig] + prop_objects + armature_objects
+
         if rig:
+
+            # clear all actions on the rig
+            rigutils.clear_motion_set(rig)
+
             rig_id = rigutils.get_rig_id(rig)
             rl_id = utils.get_rl_id(rig)
             rig_map = rigutils.get_rig_name_map(rig)
@@ -999,29 +1037,31 @@ def prep_pose_actor(actor: LinkActor, start_frame, end_frame):
                 motion_id = rigutils.get_unique_set_motion_id(rig_id, motion_id, LINK_DATA.motion_prefix, rlob=rig)
                 set_id, set_generation = rigutils.generate_motion_set(rig, motion_id, LINK_DATA.motion_prefix)
 
-                # rig action
+                # overall rig action
                 action = get_datalink_rig_action(rig, motion_id, rig_map)
-                rigutils.add_motion_set_data(action, set_id, set_generation, arm_id=rl_id)
+                if rig.type == "ARMATURE":
+                    rigutils.add_motion_set_data(action, set_id, set_generation, arm_id=rl_id)
+                else:
+                    rigutils.add_motion_set_data(action, set_id, set_generation, obj_id=rl_id)
                 utils.log_info(f"Preparing rig action: {action.name}")
 
-                # shape key actions
-                num_expressions = len(actor.expressions)
-                num_visemes = len(actor.visemes)
-                if objects:
-                    for obj in objects:
-                        obj_id = rigutils.get_obj_id(obj)
+                # sub armature actions in props
+                for arm in armature_objects:
+                    if arm != rig:
+                        slot, channel = rigutils.add_action_ob_slot_channelbag(action, arm, rig_map=rig_map)
+                        utils.safe_set_action(arm, action, slot=slot)
+
+                # sub object transform actions in props
+                for obj in prop_objects:
+                    if obj != rig:
+                        slot, channel = rigutils.add_action_ob_slot_channelbag(action, obj, rig_map=rig_map)
+                        utils.safe_set_action(obj, action, slot=slot)
+
+                # shape key actions on meshes
+                for obj in key_objects:
+                    if utils.object_has_shape_keys(obj):
                         slot, channel = rigutils.add_action_key_slot_channelbag(action, obj, rig_map=rig_map)
                         utils.safe_set_action(obj.data.shape_keys, action, slot=slot)
-                    # remove actions from non sequence objects
-                    for obj in none_objects:
-                        utils.safe_set_action(obj.data.shape_keys, None)
-
-            else:
-                # when not setting keyframes remove all actions from the rig
-                # and let the DataLink set the pose and shape keys directly
-                utils.safe_set_action(rig, None)
-                for obj in objects:
-                    utils.safe_set_action(obj.data.shape_keys, None)
 
             if chr_cache.rigified:
                 # disable IK stretch, set rig to FK during transfer
@@ -1092,15 +1132,16 @@ def prep_pose_actor(actor: LinkActor, start_frame, end_frame):
                                 bones.select_bone(rig, bone, True)
 
             else:
-                if utils.object_mode_to(rig):
-                    bone: bpy.types.Bone
-                    pose_bone: bpy.types.PoseBone
-                    for pose_bone in rig.pose.bones:
-                        bone = pose_bone.bone
-                        bone.hide = False
-                        if bones.can_unlock(pose_bone):
-                            bone.hide_select = False
-                        bones.select_bone(rig, bone, True)
+                for arm in armatures:
+                    if utils.object_mode_to(arm):
+                        bone: bpy.types.Bone
+                        pose_bone: bpy.types.PoseBone
+                        for pose_bone in arm.pose.bones:
+                            bone = pose_bone.bone
+                            bone.hide = False
+                            if bones.can_unlock(pose_bone):
+                                bone.hide_select = False
+                            bones.select_bone(arm, bone, True)
 
             # create keyframe cache for animation sequences
             if LINK_DATA.set_keyframes:
@@ -1119,17 +1160,31 @@ def prep_pose_actor(actor: LinkActor, start_frame, end_frame):
                     "start": start_frame,
                     "end": end_frame,
                 }
-                for pose_bone in rig.pose.bones:
-                    bone_name = pose_bone.name
-                    if bones.get_bone_selected(rig, pose_bone):
-                        loc_cache = create_fcurves_cache(count, 3, [0,0,0])
-                        sca_cache = create_fcurves_cache(count, 3, [1,1,1])
-                        rot_cache = create_rotation_fcurves_cache(pose_bone, count)
-                        bone_cache[bone_name] = {
-                            "loc": loc_cache,
-                            "sca": sca_cache,
-                            "rot": rot_cache,
-                        }
+
+                for arm in armatures:
+                    for pose_bone in arm.pose.bones:
+                        bone_name = pose_bone.name
+                        id = (arm.name, bone_name)
+                        if bones.get_bone_selected(arm, pose_bone):
+                            loc_cache = create_fcurves_cache(count, 3, [0,0,0])
+                            sca_cache = create_fcurves_cache(count, 3, [1,1,1])
+                            rot_cache = create_rotation_fcurves_cache(pose_bone, count)
+                            bone_cache[id] = {
+                                "loc": loc_cache,
+                                "sca": sca_cache,
+                                "rot": rot_cache,
+                            }
+
+                for obj in objects:
+                    id = (obj.name, "#")
+                    loc_cache = create_fcurves_cache(count, 3, [0,0,0])
+                    sca_cache = create_fcurves_cache(count, 3, [1,1,1])
+                    rot_cache = create_rotation_fcurves_cache(obj, count)
+                    bone_cache[id] = {
+                        "loc": loc_cache,
+                        "sca": sca_cache,
+                        "rot": rot_cache,
+                    }
 
                 for expression_name in actor.expressions:
                     expression_cache[expression_name] = create_fcurves_cache(count, 1, [0])
@@ -1212,35 +1267,56 @@ def store_bone_cache_keyframes(actor: LinkActor, frame, start):
         utils.log_error(f"No actor cache: {actor.name}")
         return
 
-    rig = actor.get_armature()
+    rig = actor.get_primary_object()
+    objects = utils.get_child_objects(rig)
+    obj: bpy.types.Object = None
     bone_cache = actor.cache["bones"]
-    for bone_name in bone_cache:
-        pose_bone: bpy.types.PoseBone = rig.pose.bones[bone_name]
-        L: Matrix   # local space matrix we want
-        NL: Matrix  # non-local space matrix we want (if not using local location or inherit rotation)
-        M: Matrix = pose_bone.matrix # object space matrix of the pose bone after contraints and drivers
-        R: Matrix = pose_bone.bone.matrix_local # bone rest pose matrix
-        RI: Matrix = R.inverted() # bone rest pose matrix inverted
-        if pose_bone.parent:
-            PI: Matrix = pose_bone.parent.matrix.inverted() # parent object space matrix inverted (after contraints and drivers)
-            PR: Matrix = pose_bone.parent.bone.matrix_local # parent rest pose matrix
-            L = RI @ (PR @ (PI @ M))
-            NL = PI @ M
-        else:
-            L = RI @ M
-            NL = M
-        if not pose_bone.bone.use_local_location:
-            loc = NL.to_translation()
-        else:
-            loc = L.to_translation()
-        sca = L.to_scale()
-        if not pose_bone.bone.use_inherit_rotation:
-            rot = NL.to_quaternion()
-        else:
-            rot = L.to_quaternion()
-        store_cache_curves_frame(bone_cache[bone_name], "loc", frame, start, loc)
-        store_cache_curves_frame(bone_cache[bone_name], "rot", frame, start, rot)
-        store_cache_curves_frame(bone_cache[bone_name], "sca", frame, start, sca)
+    # bone_cache indexed by id now:
+    # id = (arm.name, bone_name)
+    # id = (obj.name, "#")
+    for obj in objects:
+        if obj.type == "EMPTY" or obj.type == "MESH":
+            obj_name = obj.name
+            id = (obj_name, "#")
+            if id in bone_cache:
+                L: Matrix = obj.matrix_local
+                loc = L.to_translation()
+                sca = L.to_scale()
+                rot = L.to_quaternion()
+                store_cache_curves_frame(bone_cache[id], "loc", frame, start, loc)
+                store_cache_curves_frame(bone_cache[id], "rot", frame, start, rot)
+                store_cache_curves_frame(bone_cache[id], "sca", frame, start, sca)
+        elif obj.type == "ARMATURE":
+            for pose_bone in obj.pose.bones:
+                arm_name = obj.name
+                bone_name = pose_bone.name
+                id = (arm_name, bone_name)
+                if id in bone_cache:
+                    L: Matrix   # local space matrix we want
+                    NL: Matrix  # non-local space matrix we want (if not using local location or inherit rotation)
+                    M: Matrix = pose_bone.matrix # object space matrix of the pose bone after contraints and drivers
+                    R: Matrix = pose_bone.bone.matrix_local # bone rest pose matrix
+                    RI: Matrix = R.inverted() # bone rest pose matrix inverted
+                    if pose_bone.parent:
+                        PI: Matrix = pose_bone.parent.matrix.inverted() # parent object space matrix inverted (after contraints and drivers)
+                        PR: Matrix = pose_bone.parent.bone.matrix_local # parent rest pose matrix
+                        L = RI @ (PR @ (PI @ M))
+                        NL = PI @ M
+                    else:
+                        L = RI @ M
+                        NL = M
+                    if not pose_bone.bone.use_local_location:
+                        loc = NL.to_translation()
+                    else:
+                        loc = L.to_translation()
+                    sca = L.to_scale()
+                    if not pose_bone.bone.use_inherit_rotation:
+                        rot = NL.to_quaternion()
+                    else:
+                        rot = L.to_quaternion()
+                    store_cache_curves_frame(bone_cache[id], "loc", frame, start, loc)
+                    store_cache_curves_frame(bone_cache[id], "rot", frame, start, rot)
+                    store_cache_curves_frame(bone_cache[id], "sca", frame, start, sca)
 
 
 def store_shape_key_cache_keyframes(actor: LinkActor, frame, start, expression_weights, viseme_weights, morph_weights):
@@ -1359,36 +1435,48 @@ def write_sequence_actions(actor: LinkActor, num_frames, start_frame):
 
         if actor.get_type() == "PROP" or actor.get_type() == "AVATAR":
 
-            rig = actor.cache["rig"]
-            rig_action, rig_slot = utils.safe_get_action_slot(rig)
-            objects, none_objects = actor.get_sequence_objects()
+            prop_objects, armature_objects, key_objects, all_objects = actor.get_sequence_objects()
+            bone_cache = actor.cache["bones"]
 
-            if rig_action:
-                # it should already be clear
-                #utils.clear_action(rig_action, "OBJECT", rig_action.name)
-                bone_cache = actor.cache["bones"]
-                for bone_name in bone_cache:
-                    pose_bone: bpy.types.PoseBone = rig.pose.bones[bone_name]
-                    write_action_cache_curve(rig_action, bone_cache[bone_name], "loc",
-                                                pose_bone.path_from_id("location"), num_frames, bone_name,
-                                                slot=rig_slot)
-                    write_action_rotation_cache_curve(rig_action, bone_cache[bone_name], "rot",
-                                                pose_bone, num_frames, group_name=bone_name,
-                                                slot=rig_slot)
-                    write_action_cache_curve(rig_action, bone_cache[bone_name], "sca",
-                                                pose_bone.path_from_id("scale"), num_frames, bone_name,
-                                                slot=rig_slot)
+            for rig in armature_objects:
+                rig_action, rig_slot = utils.safe_get_action_slot(rig)
+                for pose_bone in rig.pose.bones:
+                    bone_name = pose_bone.name
+                    id = (rig.name, bone_name)
+                    if id in bone_cache:
+                        write_action_cache_curve(rig_action, bone_cache[id], "loc",
+                                                    pose_bone.path_from_id("location"), num_frames, bone_name,
+                                                    slot=rig_slot)
+                        write_action_rotation_cache_curve(rig_action, bone_cache[id], "rot",
+                                                    pose_bone, num_frames, group_name=bone_name,
+                                                    slot=rig_slot)
+                        write_action_cache_curve(rig_action, bone_cache[id], "sca",
+                                                    pose_bone.path_from_id("scale"), num_frames, bone_name,
+                                                    slot=rig_slot)
                 # re-apply action to fix slot
-                utils.safe_set_action(rig, rig_action, slot=rig_slot)
+                #utils.safe_set_action(rig, rig_action, slot=rig_slot)
+
+            for obj in prop_objects:
+                obj_name = obj.name
+                obj_action, obj_slot = utils.safe_get_action_slot(obj)
+                id = (obj_name, "#")
+                if id in bone_cache:
+                    write_action_cache_curve(obj_action, bone_cache[id], "loc",
+                                                obj.path_from_id("location"), num_frames, obj_name,
+                                                slot=obj_slot)
+                    write_action_rotation_cache_curve(obj_action, bone_cache[id], "rot",
+                                                obj, num_frames, group_name=obj_name,
+                                                slot=obj_slot)
+                    write_action_cache_curve(obj_action, bone_cache[id], "sca",
+                                                obj.path_from_id("scale"), num_frames, obj_name,
+                                                slot=obj_slot)
 
             expression_cache = actor.cache["expressions"]
             viseme_cache = actor.cache["visemes"]
             key_actions = []
-            for obj in objects:
+            for obj in key_objects:
                 key_action, key_slot = utils.safe_get_action_slot(obj.data.shape_keys)
                 if key_action:
-                    # also should be clear already
-                    #utils.clear_action(obj_action, "KEY", obj_action.name)
                     for expression_name in expression_cache:
                         if expression_name in obj.data.shape_keys.key_blocks:
                             key = obj.data.shape_keys.key_blocks[expression_name]
@@ -1401,13 +1489,10 @@ def write_sequence_actions(actor: LinkActor, num_frames, start_frame):
                             write_action_cache_curve(key_action, viseme_cache, viseme_name,
                                                      key.path_from_id("value"), num_frames, "Viseme",
                                                      slot=key_slot)
-                    #utils.safe_set_action(obj.data.shape_keys, key_action, slot=key_slot) # re-apply action to fix slot
                     key_actions.append(key_action)
 
-            # remove actions from non sequence objects
-            for obj in none_objects:
-                utils.safe_set_action(obj.data.shape_keys, None)
-
+            rig = actor.cache["rig"]
+            rig_action, rig_slot = utils.safe_get_action_slot(rig)
             if rig_action:
                 rigutils.load_motion_set(rig, rig_action, refactor_rotations=False)
                 rigutils.finalize_motion_import(actor.get_chr_cache(), rig, rig_action, actor.action_store_id,
@@ -1957,6 +2042,9 @@ class LinkService():
 
         elif op_code == OpCodes.CONFIRM:
             self.receive_confirm(data)
+
+        elif op_code == OpCodes.RELINK:
+            self.receive_relink(data)
 
     def service_start(self, host, port):
         if not self.is_listening:
@@ -2615,41 +2703,55 @@ class LinkService():
                 bone_ids = []
                 mesh_ids = []
 
-                if chr_cache.rigified:
-                    rig = actor.get_armature()
-                    # disable IK stretch
-                    actor.ik_store = rigutils.disable_ik_stretch(rig)
-                    # add the export retarget rig
-                    if utils.object_exists_is_armature(chr_cache.rig_export_rig):
-                        export_rig = chr_cache.rig_export_rig
+                if actor.get_type() == "AVATAR":
+                    if chr_cache.rigified:
+                        rig = actor.get_armature()
+                        # disable IK stretch
+                        actor.ik_store = rigutils.disable_ik_stretch(rig)
+                        # add the export retarget rig
+                        if utils.object_exists_is_armature(chr_cache.rig_export_rig):
+                            export_rig = chr_cache.rig_export_rig
+                        else:
+                            export_rig = rigging.adv_export_pair_rigs(chr_cache, link_target=True)[0]
+                        # get all the exportable deformation bones
+                        if rigutils.select_rig(export_rig):
+                            for pose_bone in export_rig.pose.bones:
+                                if (pose_bone.name != "root" and
+                                    not pose_bone.name.startswith("DEF-") and
+                                    not pose_bone.name.startswith("NDP-") and
+                                    not pose_bone.name.startswith("NDC-")):
+                                    bones.append(pose_bone.name)
+                                    bone_id = actor.get_bone_id(pose_bone.name)
+                                    bone_ids.append(bone_id)
+                        driver_mode = "BONE"
+                        for i, id in enumerate(bone_ids):
+                            if id == -1:
+                                utils.log_info(f"Unidentified bone: {bones[i]}")
                     else:
-                        export_rig = rigging.adv_export_pair_rigs(chr_cache, link_target=True)[0]
-                    # get all the exportable deformation bones
-                    if rigutils.select_rig(export_rig):
-                        for pose_bone in export_rig.pose.bones:
-                            if (pose_bone.name != "root" and
-                                not pose_bone.name.startswith("DEF-") and
-                                not pose_bone.name.startswith("NDP-") and
-                                not pose_bone.name.startswith("NDC-")):
+                        # get all the bones
+                        rig: bpy.types.Object = chr_cache.get_armature()
+                        if rigutils.select_rig(rig):
+                            for pose_bone in rig.pose.bones:
+                                bones.append(pose_bone.name)
+                                bone_id = actor.get_bone_id(pose_bone.name)
+                                bone_ids.append(bone_id)
+                        if drivers.has_facial_shape_key_bone_drivers(chr_cache) or rigutils.is_face_rig(rig):
+                            driver_mode = "EXPRESSION"
+                        else:
+                            driver_mode = "BONE"
+                else: # Prop
+                    # get all the 'bones'
+                    rig: bpy.types.Object = chr_cache.get_empty()
+                    for child in utils.get_child_objects(rig):
+                        bones.append(child.name)
+                        bone_id = actor.get_bone_id(child.name)
+                        bone_ids.append(bone_id)
+                        if child.type == "ARMATURE":
+                            for pose_bone in child.pose.bones:
                                 bones.append(pose_bone.name)
                                 bone_id = actor.get_bone_id(pose_bone.name)
                                 bone_ids.append(bone_id)
                     driver_mode = "BONE"
-                    for i, id in enumerate(bone_ids):
-                        if id == -1:
-                            utils.log_info(f"Unidentified bone: {bones[i]}")
-                else:
-                    # get all the bones
-                    rig: bpy.types.Object = chr_cache.get_armature()
-                    if rigutils.select_rig(rig):
-                        for pose_bone in rig.pose.bones:
-                            bones.append(pose_bone.name)
-                            bone_id = actor.get_bone_id(pose_bone.name)
-                            bone_ids.append(bone_id)
-                    if drivers.has_facial_shape_key_bone_drivers(chr_cache) or rigutils.is_face_rig(rig):
-                        driver_mode = "EXPRESSION"
-                    else:
-                        driver_mode = "BONE"
 
                 meshes = []
                 for mesh_name in actor.meshes:
@@ -2749,7 +2851,7 @@ class LinkService():
             data += pack_string(actor.get_type())
             data += pack_string(actor.get_link_id())
 
-            if actor_type == "PROP" or actor_type == "AVATAR":
+            if actor_type == "AVATAR":
 
                 chr_cache = actor.get_chr_cache()
 
@@ -2786,7 +2888,7 @@ class LinkService():
                     T: Matrix = M
                     t = T.to_translation() * 100
                     r = T.to_quaternion()
-                    s = T.to_scale()
+                    s = T.to_scale() * 100
                     data += struct.pack("!ffffffffff", t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z)
 
                     # pack all the bone data
@@ -2795,10 +2897,68 @@ class LinkService():
                         pose_bone: bpy.types.PoseBone
                         for pose_bone in rig.pose.bones:
                             T: Matrix = M @ pose_bone.matrix
+                            t = T.to_translation() * 100
+                            r = T.to_quaternion()
+                            s = T.to_scale() * 100
+                            data += struct.pack("!ffffffffff", t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z)
+
+                # pack mesh transforms (actor.meshes is sanitized by encode_actor_templates)
+                if INCLUDE_POSE_MESHES:
+                    data += struct.pack("!I", len(actor.meshes))
+                    if utils.object_mode_to(rig):
+                        mesh_obj: bpy.types.Object
+                        for mesh_name in actor.meshes:
+                            mesh_obj = bpy.data.objects[mesh_name]
+                            T: Matrix = mesh_obj.matrix_world
                             t = T.to_translation()
                             r = T.to_quaternion()
                             s = T.to_scale()
                             data += struct.pack("!ffffffffff", t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z)
+
+                # pack shape_keys
+                data += struct.pack("!I", len(actor.shape_keys))
+                for shape_key, key in actor.shape_keys.items():
+                    data += struct.pack("!f", key.value)
+
+            elif actor_type == "PROP":
+
+                chr_cache = actor.get_chr_cache()
+
+                rig: bpy.types.Object = chr_cache.get_empty()
+                M: Matrix = rig.matrix_world
+
+                # pack object transform
+                T: Matrix = M
+                t = T.to_translation() * 100
+                r = T.to_quaternion()
+                s = T.to_scale() * 100
+                data += struct.pack("!ffffffffff", t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z)
+
+                # pack all the bone data
+                objects = utils.get_child_objects(rig)
+                num_bones = 0
+                for obj in objects:
+                    num_bones += 1
+                    if obj.type == "ARMATURE":
+                        num_bones += len(obj.pose.bones)
+                data += struct.pack("!I", num_bones)
+                if utils.object_mode_to(rig):
+                    obj: bpy.types.Object
+                    for obj in objects:
+                        T: Matrix = obj.matrix_world
+                        t = T.to_translation() * 100
+                        r = T.to_quaternion()
+                        s = T.to_scale() * 100
+                        data += struct.pack("!ffffffffff", t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z)
+                        if obj.type == "ARMATURE":
+                            pose_bone: bpy.types.PoseBone = None
+                            M = T
+                            for pose_bone in obj.pose.bones:
+                                T: Matrix = M @ pose_bone.matrix
+                                t = T.to_translation() * 100
+                                r = T.to_quaternion()
+                                s = T.to_scale() * 100
+                                data += struct.pack("!ffffffffff", t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z)
 
                 # pack mesh transforms (actor.meshes is sanitized by encode_actor_templates)
                 if INCLUDE_POSE_MESHES:
@@ -2976,6 +3136,18 @@ class LinkService():
                 self.send_mesh_modify()
         return
 
+    def receive_relink(self, data):
+        relink_data = decode_to_json(data)
+        utils.log_info(f"relink received: {relink_data}")
+        from_link_id = relink_data.get("link_id")
+        actor_name = relink_data.get("name")
+        actor_type = relink_data.get("type")
+        actor = self.get_active_actor()
+        if actor:
+            utils.log_info(f"Linking to: {actor.name}")
+            relink_data["to_link_id"] = actor.get_link_id()
+            self.send(OpCodes.RELINK, encode_from_json(relink_data))
+
     def send_pose(self):
         global LINK_DATA
 
@@ -3113,8 +3285,8 @@ class LinkService():
             actor = LINK_DATA.find_sequence_actor(link_id)
             actor_ready = False
             if actor:
-                objects, none_objects = actor.get_sequence_objects()
-                rig: bpy.types.Object = actor.get_armature()
+                prop_objects, armature_objects, key_objects, all_objects = actor.get_sequence_objects()
+                rig: bpy.types.Object = actor.get_primary_object()
                 actor_ready = actor.ready(require_cache=LINK_DATA.set_keyframes)
                 if actor_ready:
                     actors.append(actor)
@@ -3123,7 +3295,10 @@ class LinkService():
                 is_prop = actor.get_type() == "PROP"
             else:
                 utils.log_error(f"Could not find actor: {name}/ {link_id}")
-                objects = []
+                prop_objects = []
+                armature_objects = []
+                key_objects = []
+                all_objects = []
                 rig = None
                 is_prop = False
 
@@ -3154,7 +3329,7 @@ class LinkService():
 
             if character_type == "PROP" or character_type == "AVATAR":
 
-                datalink_rig = make_datalink_import_rig(actor, objects) if actor_ready else None
+                datalink_rig = make_datalink_import_rig(actor, armature_objects, key_objects) if actor_ready else None
 
                 # unpack bone transforms
                 num_bones = struct.unpack_from("!I", pose_data, offset)[0]
@@ -3190,9 +3365,9 @@ class LinkService():
                 for i in range(0, num_weights):
                     weight = struct.unpack_from("!f", pose_data, offset)[0]
                     offset += 4
-                    if actor and objects and (prefs.datalink_preview_shape_keys or not LINK_DATA.set_keyframes):
+                    if actor and key_objects and (prefs.datalink_preview_shape_keys or not LINK_DATA.set_keyframes):
                         expression_name = actor.expressions[i]
-                        set_actor_expression_weight(objects, expression_name, weight)
+                        set_actor_expression_weight(key_objects, expression_name, weight)
                     expression_weights[i] = weight
 
                 # unpack the viseme shape keys into the mesh objects
@@ -3202,9 +3377,9 @@ class LinkService():
                 for i in range(0, num_weights):
                     weight = struct.unpack_from("!f", pose_data, offset)[0]
                     offset += 4
-                    if actor and objects and (prefs.datalink_preview_shape_keys or not LINK_DATA.set_keyframes):
+                    if actor and key_objects and (prefs.datalink_preview_shape_keys or not LINK_DATA.set_keyframes):
                         viseme_name = actor.visemes[i]
-                        set_actor_viseme_weight(objects, viseme_name, weight)
+                        set_actor_viseme_weight(key_objects, viseme_name, weight)
                     viseme_weights[i] = weight
 
                 # TODO: morph weights
@@ -3227,7 +3402,7 @@ class LinkService():
                     rlx.apply_camera_pose(actor.object, loc, rot, sca, lens, enable, focus, rng, fb, nb, ft, nt, mbd)
                 offset += 33
 
-            if rig:
+            if rig and rig.type == "ARMATURE":
                 rig.pose.bones.update()
 
         if least_frame is None:
@@ -3527,10 +3702,13 @@ class LinkService():
         objects = []
         actor: LinkActor
         all_selected = True
+        first_armature = None
         # determine what needs to be selected
         for actor in actors:
-            rig = actor.get_armature()
+            rig = actor.get_primary_object()
             if rig:
+                if rig.type == "ARMATURE" and not first_armature:
+                    first_armature = rig
                 rigs.append(rig)
                 if rig not in bpy.context.selected_objects:
                     all_selected = False
@@ -3545,14 +3723,14 @@ class LinkService():
             if obj not in all_objects:
                 all_selected = False
         # if there are armatures make sure we are in pose mode
-        if rigs and utils.get_mode() != "POSE":
+        if first_armature and utils.get_mode() != "POSE":
             all_selected = False
         if not all_selected:
             utils.object_mode()
             utils.clear_selected_objects()
             utils.try_select_objects(all_objects, True)
-            if rigs:
-                utils.set_active_object(rigs[0])
+            if first_armature:
+                utils.set_active_object(first_armature)
                 utils.set_mode("POSE")
         return rigs, objects
 
@@ -4261,15 +4439,16 @@ class LinkService():
 
                     actor_map = rigutils.get_rig_name_map(actor_rig)
                     motion_map = rigutils.get_rig_name_map(motion_rig)
-                    for mmn, mmd in motion_map.items():
-                        if mmd[4] == "ARMATURE":
-                            # TODO prop motions change the name of the root... +_motion
-                            # how does avatar motion imports deal with that?
-                            for amn, amd in actor_map.items():
-                                # base_name, base_index, type must match
-                                if amd[0] == mmd[0] and amd[1] == mmd[1] and amd[4] == mmd[4]:
-                                    print(mmd)
-                                    print(amd)
+
+                    #for mmn, mmd in motion_map.items():
+                    #    if mmd[4] == "ARMATURE":
+                    #        # TODO prop motions change the name of the root... +_motion
+                    #        # how does avatar motion imports deal with that?
+                    #        for amn, amd in actor_map.items():
+                    #            # base_name, base_index, type must match
+                    #            if amd[0] == mmd[0] and amd[1] == mmd[1] and amd[4] == mmd[4]:
+                    #                print(mmd)
+                    #                print(amd)
 
                     utils.log_info(f"Loading motion set {motion_rig_action.name} onto {actor_rig.name}")
                     incoming_motion_action = rigutils.load_motion_set(actor_rig, motion_rig_action,
@@ -4576,10 +4755,12 @@ class LinkService():
 
                 # reparent the replacements to the actor rig
                 new_objects = []
-                for child in utils.get_child_meshes(temp_rig):
+                for child in utils.get_child_objects(temp_rig):
                     new_objects.append(child)
-                    child.parent = rig
-                    mod = modifiers.get_armature_modifier(child, armature=rig)
+                    if child.parent == temp_rig:
+                        child.parent = rig
+                    if child.type == "MESH":
+                        mod = modifiers.get_armature_modifier(child, armature=rig)
                     temp_obj_cache = temp_chr_cache.get_object_cache(child)
                     new_obj_cache = chr_cache.add_object_cache(child, copy_from=temp_obj_cache)
                     new_obj_cache.object = child
@@ -4588,12 +4769,13 @@ class LinkService():
                         utils.force_object_name(child, original_data[temp_obj_cache.source_name]["name"])
                         new_obj_cache.object_id = original_data[temp_obj_cache.source_name]["object_id"]
                         utils.set_rl_id(child, new_obj_cache.object_id)
-                    for mat in child.data.materials:
-                        if utils.material_exists(mat):
-                            temp_mat_cache = temp_chr_cache.get_material_cache(mat)
-                            material_type = temp_mat_cache.material_type
-                            new_mat_cache = chr_cache.add_material_cache(mat, material_type, copy_from=temp_mat_cache)
-                            new_mat_cache.material = mat
+                    if child.type == "MESH":
+                        for mat in child.data.materials:
+                            if utils.material_exists(mat):
+                                temp_mat_cache = temp_chr_cache.get_material_cache(mat)
+                                material_type = temp_mat_cache.material_type
+                                new_mat_cache = chr_cache.add_material_cache(mat, material_type, copy_from=temp_mat_cache)
+                                new_mat_cache.material = mat
 
                 # generate a new json_local file with the updated data
                 chr_json = chr_cache.get_json_data()

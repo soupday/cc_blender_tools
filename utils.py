@@ -553,6 +553,13 @@ def get_root_objects(objects):
     return roots
 
 
+def find_child_object(rig, obj_name):
+    for obj in get_child_objects(rig):
+        if obj.name == obj_name:
+            return obj
+    return None
+
+
 def safe_remove(item, force = False):
 
     if object_exists(item):
@@ -1324,32 +1331,32 @@ def try_select_child_objects(obj):
         return False
 
 
-def add_child_objects(obj, objects, follow_armatures=False, of_type=None):
+def add_child_objects(obj, objects, follow_armatures=False, of_type=None, recurse=False):
     for child in obj.children:
         if object_exists(child) and child not in objects:
             if child.type == "ARMATURE" and not follow_armatures:
                 continue
             if not of_type or child.type == of_type:
                 objects.append(child)
-            if child.children:
-                add_child_objects(child, objects, follow_armatures, of_type)
+            if recurse and child.children:
+                add_child_objects(child, objects, follow_armatures, of_type, recurse)
 
 
-def expand_with_child_objects(objects, follow_armatures=False, of_type=None):
+def expand_with_child_objects(objects, follow_armatures=False, of_type=None, recurse=True):
     for obj in objects:
         if object_exists(obj):
             if obj.type == "ARMATURE" and not follow_armatures:
                 continue
-            add_child_objects(obj, objects, follow_armatures, of_type)
+            add_child_objects(obj, objects, follow_armatures, of_type, recurse)
 
 
-def get_child_objects(obj, include_parent=True, follow_armatures=True, of_type=None):
+def get_child_objects(obj, include_parent=True, follow_armatures=True, of_type=None, recurse=True):
     objects = []
     if object_exists(obj):
         if include_parent:
             if not of_type or obj.type == of_type:
                 objects.append(obj)
-        add_child_objects(obj, objects, follow_armatures, of_type)
+        add_child_objects(obj, objects, follow_armatures, of_type, recurse)
     return objects
 
 
