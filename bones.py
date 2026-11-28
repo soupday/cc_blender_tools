@@ -174,6 +174,14 @@ def rl_export_bone_name(bone_name):
     return bone_name
 
 
+def find_target_bone_name_in_rigs(rigs, rl_bone_name, bone_mapping=None):
+    for rig in rigs:
+        target_bone_name = find_target_bone_name(rig, rl_bone_name, bone_mapping=bone_mapping)
+        if target_bone_name:
+            return rig, target_bone_name
+    return None, None
+
+
 def find_target_bone_name(rig, rl_bone_name, bone_mapping=None):
     if not rig or not rl_bone_name:
         return None
@@ -579,14 +587,19 @@ def add_copy_transforms_constraint(from_rig, to_rig, from_bone, to_bone, influen
 
 def add_copy_rotation_constraint(from_rig, to_rig, from_bone, to_bone, influence = 1.0, space="WORLD",
                                  use_x=True, use_y=True, use_z=True, invert_x=False, invert_y=False, invert_z=False,
-                                 use_offset=False):
+                                 use_offset=False, to_obj=False, from_obj=False, suffix=None):
     try:
         if utils.object_mode():
-            to_pose_bone: bpy.types.PoseBone = to_rig.pose.bones[to_bone]
-            from_pose_bone: bpy.types.PoseBone = from_rig.pose.bones[from_bone]
-            c : bpy.types.CopyRotationConstraint = to_pose_bone.constraints.new(type="COPY_ROTATION")
+            if to_obj:
+                c: bpy.types.CopyRotationConstraint = to_rig.constraints.new(type="COPY_ROTATION")
+            else:
+                to_pose_bone: bpy.types.PoseBone = to_rig.pose.bones[to_bone]
+                c: bpy.types.CopyRotationConstraint = to_pose_bone.constraints.new(type="COPY_ROTATION")
+            if suffix:
+                c.name = c.name + "_" + suffix
             c.target = from_rig
-            c.subtarget = from_bone
+            if not from_obj:
+                c.subtarget = from_bone
             c.use_x = use_x
             c.use_y = use_y
             c.use_z = use_z
@@ -608,14 +621,21 @@ def add_copy_rotation_constraint(from_rig, to_rig, from_bone, to_bone, influence
         return None
 
 
-def add_copy_scale_constraint(from_rig, to_rig, from_bone, to_bone, influence = 1.0, space="WORLD"):
+def add_copy_scale_constraint(from_rig, to_rig, from_bone, to_bone,
+                              influence = 1.0, space="WORLD",
+                              to_obj=False, from_obj=False, suffix=None):
     try:
         if utils.object_mode():
-            to_pose_bone : bpy.types.PoseBone = to_rig.pose.bones[to_bone]
-            from_pose_bone: bpy.types.PoseBone = from_rig.pose.bones[from_bone]
-            c : bpy.types.CopyScaleConstraint = to_pose_bone.constraints.new(type="COPY_SCALE")
+            if to_obj:
+                c: bpy.types.CopyScaleConstraint = to_rig.constraints.new(type="COPY_SCALE")
+            else:
+                to_pose_bone : bpy.types.PoseBone = to_rig.pose.bones[to_bone]
+                c: bpy.types.CopyScaleConstraint = to_pose_bone.constraints.new(type="COPY_SCALE")
+            if suffix:
+                c.name = c.name + "_" + suffix
             c.target = from_rig
-            c.subtarget = from_bone
+            if not from_obj:
+                c.subtarget = from_bone
             c.use_x = True
             c.use_y = True
             c.use_z = True
@@ -630,14 +650,22 @@ def add_copy_scale_constraint(from_rig, to_rig, from_bone, to_bone, influence = 
         return None
 
 
-def add_copy_location_constraint(from_rig, to_rig, from_bone, to_bone, influence = 1.0, space="WORLD", axes=None, use_offset=False):
+def add_copy_location_constraint(from_rig, to_rig, from_bone, to_bone,
+                                 influence = 1.0, space="WORLD",
+                                 axes=None, use_offset=False,
+                                 to_obj=False, from_obj=False, suffix=None):
     try:
         if utils.object_mode():
-            to_pose_bone : bpy.types.PoseBone = to_rig.pose.bones[to_bone]
-            from_pose_bone: bpy.types.PoseBone = from_rig.pose.bones[from_bone]
-            c : bpy.types.CopyLocationConstraint = to_pose_bone.constraints.new(type="COPY_LOCATION")
+            if to_obj:
+                c: bpy.types.CopyLocationConstraint = to_rig.constraints.new(type="COPY_LOCATION")
+            else:
+                to_pose_bone : bpy.types.PoseBone = to_rig.pose.bones[to_bone]
+                c: bpy.types.CopyLocationConstraint = to_pose_bone.constraints.new(type="COPY_LOCATION")
+            if suffix:
+                c.name = c.name + "_" + suffix
             c.target = from_rig
-            c.subtarget = from_bone
+            if not from_obj:
+                c.subtarget = from_bone
             c.use_x = True
             c.use_y = True
             c.use_z = True
@@ -1364,7 +1392,10 @@ def make_text_widget(widget_name, text, size=1.0, location=None, scale=1.0):
     else:
         if not location:
             location = (0,0,0)
-        bpy.ops.object.text_add(radius=size, location=location)
+        if utils.B530():
+            bpy.ops.object.text_add(size=size, location=location)
+        else:
+            bpy.ops.object.text_add(radius=size, location=location)
         wgt = utils.get_active_object()
         wgt.scale = (scale, scale, scale)
         wgt.data.body = text
@@ -1752,16 +1783,21 @@ def add_bone_custom_props_driver(rig, pose_bone_name, bone_data_path, bone_data_
             var.targets[0].data_path = props.path_from_id(prop_name)
 
 
-def clear_constraints(rig, pose_bone_name):
+def clear_rig_constraints(rig, pose_bone_name, suffix=None):
     if pose_bone_name:
         if utils.object_mode():
             if pose_bone_name in rig.pose.bones:
                 pose_bone = rig.pose.bones[pose_bone_name]
-                constraints = []
-                for con in pose_bone.constraints:
-                    constraints.append(con)
-                for con in constraints:
-                    pose_bone.constraints.remove(con)
+                clear_constraints(pose_bone, suffix=suffix)
+
+
+def clear_constraints(obj, suffix=None):
+    constraints = []
+    for con in obj.constraints:
+        if not suffix or con.name.endswith("_" + suffix):
+            constraints.append(con)
+    for con in constraints:
+        obj.constraints.remove(con)
 
 
 def find_constraint(pose_bone: bpy.types.PoseBone, of_type, with_subtarget=None) -> bpy.types.Constraint:

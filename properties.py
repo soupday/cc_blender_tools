@@ -2722,8 +2722,13 @@ class CC3CharacterCache(bpy.types.PropertyGroup):
         return None
 
     def get_primary_object(self, include_disabled=False):
+        first = None
+        if len(self.object_cache) > 0:
+            first = self.object_cache[0].get_object()
         armature = self.get_armature(include_disabled=include_disabled)
         empty = self.get_empty(include_disabled=include_disabled)
+        if first == armature or first == empty:
+            return first
         return armature if armature else empty
 
     def get_body(self):

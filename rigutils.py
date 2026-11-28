@@ -702,6 +702,8 @@ def new_empty_motion_set(rig: bpy.types.Object, motion_id=None, motion_prefix=""
     else:
         action_name = make_rlx_action_name(rig_id, motion_id, motion_prefix)
     action = bpy.data.actions.new(action_name)
+    base_root_name = utils.strip_name(rig.name)
+    utils.set_prop(action, "rl_root_name", base_root_name)
     slot, channel = add_action_ob_slot_channelbag(action, rig, rig_map=rig_map)
     if rig.type == "ARMATURE":
         add_motion_set_data(action, set_id, set_generation, arm_id=rl_id)
@@ -731,8 +733,9 @@ def ensure_motion_set(rlob, motion_id="New", motion_prefix=""):
             load_motion_set(rlob, action)
 
 
-def clear_motion_set(rig):
-    mode_selection = utils.store_mode_selection_state()
+def clear_motion_set(rig, restore=True):
+    if restore:
+        mode_selection = utils.store_mode_selection_state()
     has_actions = utils.safe_get_action(rig)
     objects = utils.get_child_objects(rig)
     for obj in objects:
@@ -745,7 +748,8 @@ def clear_motion_set(rig):
             utils.safe_set_action(obj.data.shape_keys, None, create=False)
             if not has_actions:
                 reset_shape_keys(obj)
-    utils.restore_mode_selection_state(mode_selection)
+    if restore:
+        utils.restore_mode_selection_state(mode_selection)
 
 
 def clear_all_actions(objects):
@@ -2682,7 +2686,7 @@ def fetch_action_curve_database(source_action):
         base_root_name = utils.get_prop(a, "rl_root_name")
         if not base_root_name:
             base_root_name, base_root_index = get_first_ob_slot_name_index(source_action)
-            print(f"Using first base_root_name: {base_root_name}")
+            #print(f"Using first base_root_name: {base_root_name}")
         channelbags = utils.get_action_channelbags(a)
         # build database of fcurves by slot
         for channel in channelbags:
@@ -2782,7 +2786,7 @@ def refactor_rot_curves(channelbag, bone_name, rot_curves, from_rot_type, to_rot
     # add new fcurves
     for i in range(0, num_curves):
         # 0-2 is scale, 3-5 is location, 6+ is rotation
-        fcurve = add_resampled_bone_curve(bone_name, i+6, to_rot_type, channelbag)
+        fcurve = add_resampled_bone_curve(rig, bone_name, i+6, to_rot_type, channelbag)
         if fcurve:
             fcurve.keyframe_points.clear()
             fcurve.keyframe_points.add(num_frames)
@@ -3817,15 +3821,19 @@ def finalize_rlx_import(rlx_cache, obj, actions, action_store_id, frame_start=No
         return
 
     if actions:
+        rig_map = get_rig_name_map(obj)
         motion_rig_channel, motion_key_channels, motion_data_channel = fetch_target_channels(obj)
         key_targets = []
         obj_targets = [obj]
         stored_obj_channels = props.fetch_stored_object_channels(action_store_id)
         stored_key_channels = props.fetch_stored_key_channels(action_store_id)
         stored_data_channels = props.fetch_stored_data_channels(action_store_id)
+        stored_action = props.fetch_stored_root_action(action_store_id)
         opts, blend_in_data, blend_out_data, use_masked = get_import_opts(rlx_cache)
         if opts.relative_root or opts.current_root or opts.use_blend or use_masked or overwrite:
-            resample_blend(rlx_cache, obj,
+            resample_blend(rlx_cache,
+                           obj, rig_map,
+                           motion_action, stored_action,
                            motion_rig_channel, motion_key_channels, motion_data_channel,
                            stored_obj_channels, stored_key_channels, stored_data_channels,
                            obj_targets, key_targets,
@@ -3841,7 +3849,6 @@ def finalize_rlx_import(rlx_cache, obj, actions, action_store_id, frame_start=No
                            overall_strength=opts.blend_strength)
 
         if overwrite:
-            stored_action = props.fetch_stored_root_action(action_store_id)
             # reload target (stored) motion set
             load_motion_set(obj, stored_action, refactor_rotations=False)
             # delete the source motion set
@@ -3887,6 +3894,7 @@ def finalize_motion_import(chr_cache, rig, motion_rig_action, action_store_id,
         return
 
     if motion_rig_action:
+        rig_map = get_rig_name_map(rig)
         set_id = get_motion_set_ids(motion_rig_action)[0]
         motion_rig_channels, motion_key_channels, motion_data_channels = fetch_target_channels(rig)
         key_targets = fetch_key_targets(rig)
@@ -3894,9 +3902,12 @@ def finalize_motion_import(chr_cache, rig, motion_rig_action, action_store_id,
         stored_rig_channels = props.fetch_stored_object_channels(action_store_id)
         stored_key_channels = props.fetch_stored_key_channels(action_store_id)
         stored_data_channels = props.fetch_stored_data_channels(action_store_id)
+        stored_rig_action = props.fetch_stored_root_action(action_store_id)
         opts, blend_in_data, blend_out_data, use_masked = get_import_opts(chr_cache)
         if opts.relative_root or opts.current_root or opts.use_blend or use_masked or overwrite:
-            resample_blend(chr_cache, rig,
+            resample_blend(chr_cache,
+                           rig, rig_map,
+                           motion_rig_action, stored_rig_action,
                            motion_rig_channels, motion_key_channels, motion_data_channels,
                            stored_rig_channels, stored_key_channels, stored_data_channels,
                            obj_targets, key_targets,
@@ -3912,8 +3923,9 @@ def finalize_motion_import(chr_cache, rig, motion_rig_action, action_store_id,
                            overall_strength=opts.blend_strength)
 
         if overwrite:
-            stored_rig_action = props.fetch_stored_root_action(action_store_id)
+            ...
             # reload target (stored) motion set
+            # TODO this goes wrong after posing props ...
             load_motion_set(rig, stored_rig_action, refactor_rotations=False)
             # delete the source motion set
             if motion_rig_action and motion_rig_action != stored_rig_action:
@@ -3987,30 +3999,47 @@ def make_flat_rotation(rot_type: RotationType, rot: Quaternion):
 
 
 def find_fcurve(channelbag, data_path, index):
-    for fcurve in channelbag.fcurves:
-        if fcurve.data_path == data_path and fcurve.array_index == index:
-            return fcurve
+    if channelbag:
+        for fcurve in channelbag.fcurves:
+            if fcurve.data_path == data_path and fcurve.array_index == index:
+                return fcurve
     return None
 
 
-def add_resampled_bone_curve(bone_name, i: int, target_rot_type: RotationType, channelbag):
+def add_resampled_bone_curve(rig, bone_name, i: int, target_rot_type: RotationType, channelbag):
+    if not channelbag:
+        return None
     INDICES = {0: 0, 1: 1, 2: 2, 3: 0, 4: 1, 5:2, 6: 0, 7: 1, 8:2, 9:3}
     index = INDICES[i]
-    if i < 3:
-        data_path = f"pose.bones[\"{bone_name}\"].scale"
-    elif i < 6:
-        data_path = f"pose.bones[\"{bone_name}\"].location"
-    else:
-        if target_rot_type == RotationType.EULER:
-            data_path = f"pose.bones[\"{bone_name}\"].rotation_euler"
-        elif target_rot_type == RotationType.AXIS_ANGLE:
-            data_path = f"pose.bones[\"{bone_name}\"].rotation_axis_angle"
+    if rig.type == "ARMATURE":
+        if i < 3:
+            data_path = f"pose.bones[\"{bone_name}\"].scale"
+        elif i < 6:
+            data_path = f"pose.bones[\"{bone_name}\"].location"
         else:
-            data_path = f"pose.bones[\"{bone_name}\"].rotation_quaternion"
+            if target_rot_type == RotationType.EULER:
+                data_path = f"pose.bones[\"{bone_name}\"].rotation_euler"
+            elif target_rot_type == RotationType.AXIS_ANGLE:
+                data_path = f"pose.bones[\"{bone_name}\"].rotation_axis_angle"
+            else:
+                data_path = f"pose.bones[\"{bone_name}\"].rotation_quaternion"
+    else:
+        if i < 3:
+            data_path = "scale"
+        elif i < 6:
+            data_path = "location"
+        else:
+            if target_rot_type == RotationType.EULER:
+                data_path = "rotation_euler"
+            elif target_rot_type == RotationType.AXIS_ANGLE:
+                data_path = "rotation_axis_angle"
+            else:
+                data_path = "rotation_quaternion"
     # this could fail if the datapath, index is already present
     try:
         fcurve = channelbag.fcurves.new(data_path, index=index)
     except:
+        utils.log_warn(f"Unable to add new fcurve: {bone_name}/{data_path}[{i}]")
         fcurve = find_fcurve(channelbag, data_path, index)
     if fcurve:
         fcurve.group = get_channelbag_group(channelbag, bone_name)
@@ -4105,7 +4134,9 @@ def remove_key_from_channelbag(channelbag, key_name):
         fcurves.remove(fcurve)
 
 
-def resample_blend(chr_rlx_cache, rig,
+def resample_blend(chr_rlx_cache,
+                   rig, rig_map,
+                   motion_action, stored_action,
                    motion_rig_channels, motion_key_channels, motion_data_channels,
                    stored_rig_channels, stored_key_channels, stored_data_channels,
                    obj_targets, key_targets,
@@ -4123,6 +4154,10 @@ def resample_blend(chr_rlx_cache, rig,
                    blend_out_data=None,
                    overall_strength=1.0):
     """Resamples the motion set, and blends with the stored motion set"""
+
+    ensure_channels(rig, rig_map, motion_action, motion_rig_channels, stored_action, stored_rig_channels, overwrite)
+    ensure_channels(rig, rig_map, motion_action, motion_key_channels, stored_action, stored_key_channels, overwrite)
+    ensure_channels(rig, rig_map, motion_action, motion_data_channels, stored_action, stored_data_channels, overwrite)
 
     # clamp overall_strength
     overall_strength = max(0, min(1, overall_strength))
@@ -4179,22 +4214,24 @@ def resample_blend(chr_rlx_cache, rig,
                 elif relative_root or current_root:
                     bone_names = [ obj.pose.bones[0].name ]
 
-
-
             motion_rig_channel = motion_rig_channels.get(obj_name, (None, None, None))
             stored_rig_channel = stored_rig_channels.get(obj_name, (None, None, None))
 
             if obj.type == "ARMATURE":
-                blend_bone_curves(motion_rig_channel, stored_rig_channel,
+                blend_bone_curves(obj, rig_map,
+                                  motion_action, stored_action,
+                                  motion_rig_channel, stored_rig_channel,
                                   from_frame, to_frame,
-                                  obj, bone_names, relative_root, current_root,
+                                  bone_names, relative_root, current_root,
                                   use_blend, overwrite, overall_strength,
                                   blend_in_frames, blend_out_frames,
                                   blend_in_data, blend_out_data,
                                   use_mask_bones, blend_mask_bones,
                                   processed_fcurves=processed_fcurves)
 
-            blend_data_curves(obj, motion_rig_channel, stored_rig_channel,
+            blend_data_curves(obj, rig_map,
+                              motion_action, stored_action,
+                              motion_rig_channel, stored_rig_channel,
                               from_frame, to_frame,
                               relative_root, current_root,
                               use_blend, overwrite, overall_strength,
@@ -4215,7 +4252,9 @@ def resample_blend(chr_rlx_cache, rig,
             motion_key_channel = motion_key_channels.get(obj_name, (None, None, None))
             stored_key_channel = stored_key_channels.get(obj_name, (None, None, None))
 
-            blend_key_curves(motion_key_channel, stored_key_channel,
+            blend_key_curves(obj, rig_map,
+                             motion_action, stored_action,
+                             motion_key_channel, stored_key_channel,
                              from_frame, to_frame,
                              obj_name, key_names,
                              use_blend, overwrite, overall_strength,
@@ -4234,7 +4273,9 @@ def resample_blend(chr_rlx_cache, rig,
             motion_data_channel = motion_data_channels.get(obj_name, (None, None, None))
             stored_data_channel = stored_data_channels.get(obj_name, (None, None, None))
 
-            blend_data_curves(obj, motion_data_channel, stored_data_channel,
+            blend_data_curves(obj, rig_map,
+                              motion_action, stored_action,
+                              motion_data_channel, stored_data_channel,
                               from_frame, to_frame,
                               relative_root, current_root,
                               use_blend, overwrite, overall_strength,
@@ -4244,9 +4285,11 @@ def resample_blend(chr_rlx_cache, rig,
                               processed_fcurves=processed_fcurves)
     return
 
-def blend_bone_curves(motion_channel, stored_channel,
+def blend_bone_curves(rig, rig_map,
+                      motion_action, stored_action,
+                      motion_channel, stored_channel,
                       from_frame, to_frame,
-                      rig, bone_names, relative_root, current_root,
+                      bone_names, relative_root, current_root,
                       use_blend, overwrite, overall_strength,
                       blend_in_frames, blend_out_frames,
                       blend_in_data, blend_out_data,
@@ -4254,8 +4297,8 @@ def blend_bone_curves(motion_channel, stored_channel,
                       processed_fcurves: List[bpy.types.FCurve]=None):
 
     if motion_channel == (None, None, None) and stored_channel == (None, None, None): return
-    motion_action, motion_slot, motion_channelbag = motion_channel
-    stored_action, stored_slot, stored_channelbag = stored_channel
+    motion_bone_action, motion_slot, motion_channelbag = motion_channel
+    stored_bone_action, stored_slot, stored_channelbag = stored_channel
 
     blend_in_frames = blend_in_frames if use_blend else 0
     blend_out_frames = blend_out_frames if use_blend else 0
@@ -4278,9 +4321,11 @@ def blend_bone_curves(motion_channel, stored_channel,
     for bone_name in bone_names:
 
         is_root = (bone_name == root_bone.name)
-        blend_transform_set(motion_channelbag, stored_channelbag,
+        blend_transform_set(rig, rig_map,
+                            motion_action, stored_action,
+                            motion_channelbag, stored_channelbag,
                             motion_transform_dict, stored_transform_dict,
-                            rig, bone_name, is_root, root_matrix,
+                            bone_name, is_root, root_matrix,
                             relative_root, current_root,
                             from_frame, to_frame, base_frames,
                             use_blend, overwrite, overall_strength,
@@ -4291,9 +4336,11 @@ def blend_bone_curves(motion_channel, stored_channel,
 
 
 
-def blend_transform_set(motion_channelbag, stored_channelbag,
+def blend_transform_set(rig, rig_map,
+                        motion_action, stored_action,
+                        motion_channelbag, stored_channelbag,
                         motion_transform_dict, stored_transform_dict,
-                        rig, bone_name, is_root, root_matrix,
+                        bone_name, is_root, root_matrix,
                         relative_root, current_root,
                         from_frame, to_frame, base_frames,
                         use_blend, overwrite, overall_strength,
@@ -4440,14 +4487,16 @@ def blend_transform_set(motion_channelbag, stored_channelbag,
             if processed_fcurves:
                 if fcurve and fcurve in processed_fcurves: continue
                 processed_fcurves.append(fcurve)
-            # make sure not to delete location and scale curves
+            # if rotation type is different, remove the target rotation curves
+            # so they can be replaced, make sure not to delete location and scale curves
             if fcurve and ((i > 5 and stored_rot_type != target_rot_type) or
                             (i >= num_target_curves)):
                 stored_channelbag.fcurves.remove(fcurve)
                 fcurve = None
             if i < num_target_curves:
+                # re-add missing transform fcurves
                 if not fcurve:
-                    fcurve = add_resampled_bone_curve(bone_name, i, target_rot_type, stored_channelbag)
+                    fcurve = add_resampled_bone_curve(rig, bone_name, i, target_rot_type, stored_channelbag)
                 if fcurve:
                     fcurve.keyframe_points.clear()
                     fcurve.keyframe_points.add(num_frames)
@@ -4466,7 +4515,7 @@ def blend_transform_set(motion_channelbag, stored_channelbag,
                 fcurve = None
             if i < num_target_curves:
                 if not fcurve:
-                    fcurve = add_resampled_bone_curve(bone_name, i, target_rot_type, motion_channelbag)
+                    fcurve = add_resampled_bone_curve(rig, bone_name, i, target_rot_type, motion_channelbag)
                 if fcurve:
                     fcurve.keyframe_points.clear()
                     fcurve.keyframe_points.add(num_frames)
@@ -4474,7 +4523,9 @@ def blend_transform_set(motion_channelbag, stored_channelbag,
                     reset_fcurve_interpolation(fcurve)
 
 
-def blend_key_curves(motion_channel, stored_channel,
+def blend_key_curves(rig, rig_map,
+                     motion_action, stored_action,
+                     motion_channel, stored_channel,
                      from_frame, to_frame,
                      obj_name, key_names,
                      use_blend, overwrite, overall_strength,
@@ -4485,8 +4536,8 @@ def blend_key_curves(motion_channel, stored_channel,
 
     if motion_channel == (None, None, None) and stored_channel == (None, None, None): return
 
-    motion_action, motion_slot, motion_channelbag = motion_channel
-    stored_action, stored_slot, stored_channelbag = stored_channel
+    motion_key_action, motion_slot, motion_channelbag = motion_channel
+    stored_key_action, stored_slot, stored_channelbag = stored_channel
 
     blend_in_frames = blend_in_frames if use_blend else 0
     blend_out_frames = blend_out_frames if use_blend else 0
@@ -4613,7 +4664,9 @@ def blend_key_curves(motion_channel, stored_channel,
                 reset_fcurve_interpolation(motion_key_curve)
 
 
-def blend_data_curves(rig: bpy.types.Object, motion_channel, stored_channel,
+def blend_data_curves(rig: bpy.types.Object, rig_map,
+                      motion_action, stored_action,
+                      motion_channel, stored_channel,
                       from_frame, to_frame,
                       relative_root, current_root,
                       use_blend, overwrite, overall_strength,
@@ -4624,8 +4677,8 @@ def blend_data_curves(rig: bpy.types.Object, motion_channel, stored_channel,
 
     if motion_channel == (None, None, None) and stored_channel == (None, None, None): return
 
-    motion_action, motion_slot, motion_channelbag = motion_channel
-    stored_action, stored_slot, stored_channelbag = stored_channel
+    motion_data_action, motion_slot, motion_channelbag = motion_channel
+    stored_data_action, stored_slot, stored_channelbag = stored_channel
 
     blend_in_frames = blend_in_frames if use_blend else 0
     blend_out_frames = blend_out_frames if use_blend else 0
@@ -4784,9 +4837,11 @@ def blend_data_curves(rig: bpy.types.Object, motion_channel, stored_channel,
         is_root = True
         root_matrix = rig.matrix_world
 
-        blend_transform_set(motion_channelbag, stored_channelbag,
+        blend_transform_set(rig, rig_map,
+                            motion_action, stored_action,
+                            motion_channelbag, stored_channelbag,
                             motion_transform_dict, stored_transform_dict,
-                            rig, rig_transform_name, is_root, root_matrix,
+                            rig_transform_name, is_root, root_matrix,
                             relative_root, current_root,
                             from_frame, to_frame, base_frames,
                             use_blend, overwrite, overall_strength,
@@ -4794,6 +4849,27 @@ def blend_data_curves(rig: bpy.types.Object, motion_channel, stored_channel,
                             blend_out_frames, blend_out_data,
                             use_mask_bones, blend_mask_bones,
                             processed_fcurves)
+
+
+def ensure_channels(rig, rig_map, motion_action, motion_channels, stored_action, stored_channels, overwrite):
+    if overwrite:
+        for obj_name, (a,s,c) in motion_channels.items():
+            obj = bpy.data.objects[obj_name]
+            if s and obj_name not in stored_channels:
+                slot_type = s.target_id_type
+                name = generate_action_slot_indexed_base_name(obj, rig_map)
+                #print(f"Adding {slot_type} channelbag for {name} to {stored_action.name}")
+                slot, channelbag = add_action_slot_channelbag(stored_action, name, slot_type)
+                stored_channels[obj_name] = (stored_action, slot, channelbag)
+    else:
+        for obj_name, (a,s,c) in stored_channels.items():
+            obj = bpy.data.objects[obj_name]
+            if s and obj_name not in motion_channels:
+                slot_type = s.target_id_type
+                name = generate_action_slot_indexed_base_name(obj, rig_map)
+                #print(f"Adding {slot_type} channelbag for {name} to {motion_action.name}")
+                slot, channelbag = add_action_slot_channelbag(motion_action, name, slot_type)
+                motion_channels[obj_name] = (motion_action, slot, channelbag)
 
 
 def get_relative_transformation(motion_loc: Vector, motion_rot: Quaternion,
@@ -5018,7 +5094,6 @@ def get_rig_name_map(root: bpy.types.Object, rename = False):
     names.sort()
     count = {}
     result = {}
-    base_root_name = utils.strip_name(root.name)
     for name in names:
         base_name = utils.strip_name(name)
         count.setdefault(base_name, -1)
@@ -5029,6 +5104,7 @@ def get_rig_name_map(root: bpy.types.Object, rename = False):
 
         obj_action, obj_slot = utils.safe_get_action_slot(obj)
         if obj_slot and rename:
+            base_root_name = utils.strip_name(root.name)
             utils.set_prop(obj_action, "rl_root_name", base_root_name)
             slot_suffix = "Arm" if obj.type == "ARMATURE" else "Object"
             obj_slot.name_display = f"{base_name}|{index} ({slot_suffix})"

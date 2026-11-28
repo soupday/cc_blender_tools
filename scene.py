@@ -2495,6 +2495,7 @@ def create_backdrop(container, color, roughness):
     if not material:
         material = bpy.data.materials.new(material_name)
         material[material_prop] = True
+        material.use_backface_culling = True
     if material:
         backdrop.data.materials.append(material)
         if not exists:

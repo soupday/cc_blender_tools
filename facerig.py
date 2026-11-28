@@ -869,7 +869,7 @@ def build_facerig_drivers(chr_cache, rigify_rig):
                             pose_bone = rigify_rig.pose.bones[bone_name]
                             pose_bone.rotation_mode = "XYZ"
                             if bone_name in BONE_CLEAR_CONSTRAINTS:
-                                bones.clear_constraints(rigify_rig, bone_name)
+                                bones.clear_rig_constraints(rigify_rig, bone_name)
         else:
             if bones_def:
                 for bone_def in bones_def:
@@ -878,7 +878,7 @@ def build_facerig_drivers(chr_cache, rigify_rig):
                         pose_bone = rigify_rig.pose.bones[bone_name]
                         pose_bone.rotation_mode = "XYZ"
                         if bone_name in BONE_CLEAR_CONSTRAINTS:
-                            bones.clear_constraints(rigify_rig, bone_name)
+                            bones.clear_rig_constraints(rigify_rig, bone_name)
 
     if rigutils.select_rig(rigify_rig):
 
@@ -900,7 +900,7 @@ def build_facerig_drivers(chr_cache, rigify_rig):
                                               value_min=0.0, value_max=2.0, precision=1,
                                               description="Overall strength of the expression rig bone movements")
         data_path = facerig_bone.path_from_id("[\"head_follow\"]")
-        bones.clear_constraints(rigify_rig, "MCH-facerig")
+        bones.clear_rig_constraints(rigify_rig, "MCH-facerig")
         child_con_1 = bones.add_copy_location_constraint(rigify_rig, rigify_rig, "root", "MCH-facerig", 1.0, axes="XY")
         child_con_2 = bones.add_copy_rotation_constraint(rigify_rig, rigify_rig, "root", "MCH-facerig", 1.0, use_z=True, use_x=False, use_y=False)
         #child_con = bones.add_child_of_constraint(rigify_rig, rigify_rig, "root", "MCH-facerig", 1.0)

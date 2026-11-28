@@ -624,13 +624,15 @@ def process_rl_import(file_path, import_flags, armatures, rl_armatures, empties,
 
             # add child objects to object_cache
             character_meshes = []
-            for obj in utils.get_child_meshes(arm):
+            for obj in utils.get_child_objects(arm, include_parent=False):
                 if only_objects:
                     source_name = utils.strip_name(obj.name)
                     if source_name not in only_objects:
                         continue
-                chr_cache.add_object_cache(obj)
-                character_meshes.append(obj)
+                if obj.type == "MESH" or obj.type == "EMPTY" or obj.type == "ARMATURE":
+                    chr_cache.add_object_cache(obj)
+                    if obj.type == "MESH":
+                        character_meshes.append(obj)
 
             # remame actions
             utils.log_info("Renaming actions:")
@@ -696,6 +698,7 @@ def process_rl_import(file_path, import_flags, armatures, rl_armatures, empties,
             utils.log_recess()
 
         # any none character armatures should be scenes or props
+        # this shouldn't happen anymore with the new prop structure
         for i, arm in enumerate(armatures + empties):
 
             character_name = name
@@ -749,9 +752,10 @@ def process_rl_import(file_path, import_flags, armatures, rl_armatures, empties,
 
             # add child objects to object_cache
             prop_meshes = []
-            for obj in utils.get_child_meshes(arm):
+            for obj in utils.get_child_objects(arm):
                 chr_cache.add_object_cache(obj)
-                prop_meshes.append(obj)
+                if obj.type == "MESH":
+                    prop_meshes.append(obj)
 
             # remame actions
             utils.log_info("Renaming actions:")
@@ -796,9 +800,10 @@ def process_rl_import(file_path, import_flags, armatures, rl_armatures, empties,
 
             # bones
             if utils.object_exists_is_armature(arm):
-                id_tree = jsonutils.get_json(json_data, f"{name}/ID_Tree")
-                if id_tree:
-                    cc.match_id_tree(id_tree, arm, pose=True)
+                #id_tree = jsonutils.get_json(json_data, f"{name}/ID_Tree")
+                #if id_tree:
+                #    cc.match_character_id_tree(id_tree, arm, pose=True)
+                ...
 
             imported_characters.append(chr_cache.link_id)
 
