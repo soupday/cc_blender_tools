@@ -249,7 +249,7 @@ def find_source_actions(source_action, source_rig=None):
             "motion_id": src_motion_id,
             "set_id": src_set_id,
             "set_generation": src_set_gen,
-            "slotted": False,
+            "slotted": True,
         },
         "count": 0,
         "root": None,
@@ -259,6 +259,7 @@ def find_source_actions(source_action, source_rig=None):
         "rlx": None,
         "light": None,
         "camera": None,
+        "slotted": True,
     }
 
     if src_set_id:
@@ -294,6 +295,7 @@ def find_source_actions(source_action, source_rig=None):
                             if not actions["root"]:
                                 actions["root"] = action
                             actions["slotted"] = (type_id == "SLOTTED")
+                            actions["motion_info"]["slotted"] = (type_id == "SLOTTED")
         return actions
 
     # try matching actions by action name pattern
