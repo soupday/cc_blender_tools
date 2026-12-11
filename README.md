@@ -42,7 +42,8 @@ Links
 - Updated DataLink sequence and pose for new prop structure.
     - Note: sending sequence and pose back to CC/iC is not quite right yet.
 - Fix to Blender 5.3 FaceRig generation error.
-- Add (disable) verify mesh import option.
+- Added (disable) verify mesh import option.
+- Fix to physics weight map paint.
 
 ### 2.4.4
 - Detects newly introduced object name duplication suffix on accessories.
