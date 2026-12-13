@@ -51,18 +51,20 @@ def exec_var_param(var_def, mat_cache, mat_json):
             else:
                 default_value = default_value[0]
 
-        exec_expression = str(default_value)
-
         if mat_json:
 
             if func == "" or func == "=":
                 # expression is json var value
                 json_value = jsonutils.get_material_json_var(mat_json, args[0])
                 if json_value is not None:
-                    exec_expression = str(json_value)
+                    utils.log_info(f"Applying: {prop_name} = {json_value}")
+                    setattr(parameters, prop_name, json_value)
 
             elif func != "DEF" and not args:
-                exec_expression = func + f"({default_value})"
+                eval_expression = func + f"({default_value})"
+                func_value = eval(eval_expression, None, locals())
+                utils.log_info(f"Applying: {prop_name} = {func_value}")
+                setattr(parameters, prop_name, func_value)
 
             elif func != "DEF" and args:
                 # construct eval function code
@@ -85,13 +87,11 @@ def exec_var_param(var_def, mat_cache, mat_json):
                     func_expression += str(arg_value)
                 func_expression += ")"
                 if not missing_args:
-                    exec_expression = func_expression
-
-        exec_code = "parameters." + prop_name + " = " + exec_expression
-        exec(exec_code, None, locals())
-        utils.log_info("Applying: " + exec_code)
+                    func_value = eval(func_expression, None, locals())
+                    setattr(parameters, prop_name, func_value)
+                    utils.log_info(f"Applying: {prop_name} = {func_value}")
     except:
-        utils.log_error("exec_var_param(): error in expression: " + exec_code)
+        utils.log_error(f"exec_var_param(): error in expression: {prop_name}/{default_value}/{func}/{args}")
         utils.log_error(str(var_def))
 
 

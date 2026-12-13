@@ -440,22 +440,42 @@ def get_material_json_var(mat_json, var_path: str):
         return get_material_var(mat_json, var_name)
 
 
+def check_var_type(var):
+    T = type(var)
+    if T is float or T is int:
+        return True
+    if T is tuple or T is list:
+        for v in var:
+            TV = type(v)
+            if not (TV is float or TV is int):
+                return False
+        return True
+    if T is str:
+        print("###### var type string: " + var)
+        return False
+    return False
+
+
 def get_shader_var(mat_json, var_name):
     if not mat_json:
         return None
     try:
-        return mat_json["Custom Shader"]["Variable"][var_name]
-    except:
-        return None
+        var = mat_json["Custom Shader"]["Variable"][var_name]
+        if check_var_type(var):
+            return var
+    except: ...
+    return None
 
 
 def get_direct_shader_var(mat_json, var_name):
     if not mat_json:
         return None
     try:
-        return mat_json["Custom Shader"][var_name]
-    except:
-        return None
+        var =  mat_json["Custom Shader"][var_name]
+        if check_var_type(var):
+            return var
+    except: ...
+    return None
 
 
 def get_pbr_var(mat_json, var_name, paths):
@@ -464,18 +484,24 @@ def get_pbr_var(mat_json, var_name, paths):
     try:
         tex_json = mat_json["Textures"][var_name]
         if len(paths) == 3:
-            return tex_json.get(paths[2], 1.0)
+            var = tex_json.get(paths[2], 1.0)
+            if check_var_type(var):
+                return var
         else:
-            return tex_json.get("Strength", 100.0) / 100.0
-    except:
-        return None
+            var = tex_json.get("Strength", 100.0) / 100.0
+            if check_var_type(var):
+                return var
+    except: ...
+    return None
 
 
 def get_material_var(mat_json, var_name):
     if not mat_json:
         return None
     try:
-        return mat_json[var_name]
+        var = mat_json[var_name]
+        if check_var_type(var):
+            return var
     except:
         return None
 
@@ -484,7 +510,9 @@ def get_sss_var(mat_json, var_name):
     if not mat_json:
         return None
     try:
-        return mat_json["Subsurface Scatter"][var_name]
+        var = mat_json["Subsurface Scatter"][var_name]
+        if check_var_type(var):
+            return var
     except:
         return None
 
