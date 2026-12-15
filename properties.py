@@ -167,7 +167,7 @@ def update_material_property(self, context, prop_name, update_mode=None):
         context_mat_cache = chr_cache.get_material_cache(context_mat)
         if context_mat_cache:
             try:
-                value = eval("context_mat_cache." + prop_name, None, locals())
+                value = getattr(context_mat_cache, prop_name)
                 context_mat["rl_" + prop_name] = value
             except:
                 pass
@@ -182,7 +182,7 @@ def update_object_property(self, context, prop_name, update_mode=None):
         context_obj_cache = chr_cache.get_object_cache(context_obj)
         if context_obj_cache:
             try:
-                value = eval("context_obj_cache." + prop_name, None, locals())
+                value = getattr(context_obj_cache, prop_name)
                 context_obj["rl_" + prop_name] = value
             except:
                 pass
@@ -213,15 +213,12 @@ def get_linked_material_names(mat_name):
 
 def set_linked_property(prop_name, active_mat_cache, mat_cache):
     vars.block_property_update = True
-    code = ""
-
     try:
         parameters = mat_cache.parameters
         active_parameters = active_mat_cache.parameters
-        code = "parameters." + prop_name + " = active_parameters." + prop_name
-        exec(code, None, locals())
+        setattr(parameters, prop_name, getattr(active_parameters, prop_name))
     except Exception as e:
-        utils.log_error("set_linked_property(): Unable to evaluate: " + code, e)
+        utils.log_error(f"set_linked_property(): Unable to set linked property: {prop_name}", e)
 
     vars.block_property_update = False
 
@@ -337,11 +334,10 @@ def update_object_shape_keys(obj, mat_cache, prop_name, key_defs):
                 if prop_name == parameter:
                     if key_name in obj.data.shape_keys.key_blocks:
                         try:
-                            code = f"parameters.{prop_name}"
-                            value = eval(code, None, locals())
+                            value = getattr(parameters, prop_name)
                             obj.data.shape_keys.key_blocks[key_name].value = value
                         except:
-                            utils.log_error("update_object_shape_keys(): unable to execute: " + code)
+                            utils.log_error(f"update_object_shape_keys(): unable to set shapekey {key_name} to parameters.{prop_name}")
 
 
 def update_material_setting(mat, mat_cache, prop_name, setting_defs):

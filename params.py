@@ -85,7 +85,7 @@ TEXTURE_TYPES = [
 ]
 
 TEXTURE_RULES = {
-    #"SKINSPECDETAIL": "prefs.build_skin_shader_dual_spec",
+    #"SKINSPECDETAIL": ["PREFS", "build_skin_shader_dual_spec"],
 }
 
 PBR_TYPES = [
@@ -2445,8 +2445,8 @@ BASIC_PROPS = [
     ["IN", 1,           "", "teeth_roughness", 0.4],
     ["IN", 1,           "", "tongue_roughness", 1.0],
 
-    ["OUT", "Value",    "", "hair_bump", 1, "parameters.hair_bump / 1000"],
-    ["OUT", "Value",    "", "default_bump", 5, "parameters.default_bump / 1000"],
+    ["OUT", "Value",    "", "hair_bump", 1, "func_divide_1000"],
+    ["OUT", "Value",    "", "default_bump", 5, "func_divide_1000"],
 
     ["IN", "Alpha",     "eye_tearline_shader", "tearline_alpha", 0.05],
     ["IN", "Roughness", "eye_tearline_shader", "tearline_roughness", 0.15],

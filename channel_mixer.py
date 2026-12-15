@@ -235,13 +235,11 @@ def apply_mixer(mixer, mixer_node):
     for param in MIXER_PARAMS:
         socket = param[0]
         prop = param[1]
-        eval_code = ""
         try:
-            eval_code = f"mixer.{prop}"
-            value = eval(eval_code, None, locals())
+            value = getattr(mixer, prop)
             nodeutils.set_node_input_value(mixer_node, socket, value)
         except:
-            utils.log_error("Unable to evaluate: " + eval_code)
+            utils.log_error(f"Unable to evaluate: mixer.{prop}")
         nodeutils.set_node_input_value(mixer_node, "Mask Color", mixer.mask)
         nodeutils.set_node_input_value(mixer_node, "Id Color", mixer.mask)
 

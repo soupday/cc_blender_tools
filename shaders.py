@@ -26,9 +26,10 @@ def eval_texture_rules(tex_type):
     prefs = vars.prefs()
 
     if tex_type in params.TEXTURE_RULES:
-        tex_rule = params.TEXTURE_RULES[tex_type]
+        data, prop_name = params.TEXTURE_RULES[tex_type]
         try:
-            return eval(tex_rule, None, locals())
+            if data == "PREFS":
+                return getattr(prefs, prop_name)
         except:
             return False
     else:
@@ -61,37 +62,30 @@ def exec_var_param(var_def, mat_cache, mat_json):
                     setattr(parameters, prop_name, json_value)
 
             elif func != "DEF" and not args:
-                eval_expression = func + f"({default_value})"
-                func_value = eval(eval_expression, None, locals())
-                utils.log_info(f"Applying: {prop_name} = {func_value}")
-                setattr(parameters, prop_name, func_value)
+                    shader_func = fetch_func(func)
+                    if shader_func:
+                        func_value = shader_func(default_value)
+                    utils.log_info(f"Applying: {prop_name} = {func_value}")
+                    setattr(parameters, prop_name, func_value)
 
             elif func != "DEF" and args:
-                # construct eval function code
-                func_expression = func + "(mat_cache, "
-                first = True
-                missing_args = False
-                for arg in args:
-                    quote = False
-                    if arg.startswith("$"):
-                        arg = arg[1:]
-                        quote = True
-                    if not first:
-                        func_expression += ", "
-                    first = False
-                    arg_value = jsonutils.get_material_json_var(mat_json, arg)
-                    if quote:
-                        arg_value = f"\"{arg_value}\""
-                    if arg_value is None:
-                        missing_args = True
-                    func_expression += str(arg_value)
-                func_expression += ")"
-                if not missing_args:
-                    func_value = eval(func_expression, None, locals())
-                    setattr(parameters, prop_name, func_value)
-                    utils.log_info(f"Applying: {prop_name} = {func_value}")
-    except:
-        utils.log_error(f"exec_var_param(): error in expression: {prop_name}/{default_value}/{func}/{args}")
+                shader_func = fetch_func(func)
+                if shader_func:
+                    arg_values = [mat_cache]
+                    missing_args = False
+                    for arg in args:
+                        if arg.startswith("$"):
+                            arg = arg[1:]
+                        arg_value = jsonutils.get_material_json_var(mat_json, arg)
+                        if arg_value is None:
+                            missing_args = True
+                        arg_values.append(arg_value)
+                    if not missing_args:
+                        func_value = shader_func(*arg_values)
+                        utils.log_info(f"Applying: {prop_name} = {func_value}")
+                        setattr(parameters, prop_name, func_value)
+    except Exception as e:
+        utils.log_error(f"exec_var_param(): error in expression: {prop_name}/{default_value}/{func}/{args}", e)
         utils.log_error(str(var_def))
 
 
@@ -104,24 +98,20 @@ def eval_input_param(input_def, mat_cache):
         args = input_def[2:]
 
         if func == "" or func == "=":
-            # expression is mat_cache parameter
-            exec_expression = "parameters." + args[0]
+            return getattr(parameters, args[0])
 
         else:
-            # construct eval function code
-            exec_expression = func + "(mat_cache,"
-            first = True
-            for arg in args:
-                if not first:
-                    exec_expression += ", "
-                first = False
-                exec_expression += "parameters." + arg
-            exec_expression += ")"
+            shader_func = fetch_func(func)
+            if shader_func:
+                arg_values = [mat_cache]
+                for arg in args:
+                    arg_values.append(getattr(parameters, arg))
+                return shader_func(*arg_values)
 
-        return eval(exec_expression, None, locals())
-    except:
-        utils.log_error("eval_input_param(): error in expression: " + exec_expression)
-        return None
+    except Exception as e:
+        utils.log_error(f"eval_input_param(): error in expression: {input_def}", e)
+
+    return None
 
 
 def eval_tiling_param(texture_def, mat_cache, start_index = 4):
@@ -132,66 +122,57 @@ def eval_tiling_param(texture_def, mat_cache, start_index = 4):
         args = texture_def[start_index + 1:]
 
         if func == "" or func == "=":
-            # expression is mat_cache parameter
-            exec_expression = "parameters." + args[0]
+            return getattr(parameters, args[0])
 
         else:
-            # construct eval function code
-            exec_expression = func + "(mat_cache, "
-            first = True
-            for arg in args:
-                if not first:
-                    exec_expression += ", "
-                first = False
-                exec_expression += "parameters." + arg
-            exec_expression += ")"
+            shader_func = fetch_func(func)
+            if shader_func:
+                arg_values = [mat_cache]
+                for arg in args:
+                    arg_values.append(getattr(parameters, arg))
+                return shader_func(*arg_values)
 
-        return eval(exec_expression, None, locals())
-    except:
-        utils.log_error("eval_tiling_param(): error in expression: " + exec_expression)
-        return None
+    except Exception as e:
+        utils.log_error(f"eval_tiling_param(): error in expression: {texture_def}", e)
+    return None
 
 
 def eval_parameters_func(mat_cache, func, args, default = None):
     try:
         parameters = mat_cache.parameters
-        # construct eval function code
+
         if func == "" or func == "=":
-            # expression is mat_cache parameter
-            exec_expression = "parameters." + args[0]
+            return getattr(parameters, args[0])
+
         else:
-            # construct eval function code
-            exec_expression = func + "(mat_cache, "
-            first = True
-            for arg in args:
-                if not first:
-                    exec_expression += ", "
-                first = False
-                exec_expression += "parameters." + arg
-            exec_expression += ")"
-        return eval(exec_expression, None, locals())
-    except:
-        utils.log_error("eval_parameters_func(): error in expression: " + exec_expression)
-        return default
+            shader_func = fetch_func(func)
+            if shader_func:
+                arg_values = [mat_cache]
+                for arg in args:
+                    arg_values.append(getattr(parameters, arg))
+                return shader_func(*arg_values)
+
+    except Exception as e:
+        utils.log_error(f"eval_parameters_func(): error in expression {func} / {args}", e)
+
+    return default
 
 
 def eval_prop(prop_name, mat_cache):
     try:
         parameters = mat_cache.parameters
-        exec_expression = "parameters." + prop_name
-        return eval(exec_expression, None, locals())
-    except:
-        utils.log_error("eval_prop(): error in expression: " + exec_expression)
+        return getattr(parameters, prop_name)
+    except Exception as e:
+        utils.log_error(f"eval_prop(): error in expression: {prop_name})", e)
         return None
 
 
 def exec_prop(prop_name, mat_cache, value):
     try:
         parameters = mat_cache.parameters
-        exec_expression = "parameters." + prop_name + " = " + str(value)
-        exec(exec_expression, None, locals())
-    except:
-        utils.log_error("exec_prop(): error in expression: " + exec_expression)
+        setattr(parameters, prop_name, value)
+    except Exception as e:
+        utils.log_error(f"exec_prop(): error in expression: {prop_name} = {value}", e)
         return None
 
 
@@ -477,7 +458,7 @@ def func_a(cc, a, b, c):
 def func_b(cc, a, b, c):
     return b
 
-def func_b(cc, a, b, c):
+def func_c(cc, a, b, c):
     return c
 
 def func_mul(cc, a, b):
@@ -773,6 +754,108 @@ def func_to_bool(cc, f: float):
 
 def func_from_bool(cc, b: bool):
     return 1.0 if b else 0.0
+
+
+FUNC_DICT = {
+    "func_displacement_mode": func_displacement_mode,
+    "conv_displacement_mode": conv_displacement_mode,
+    "func_use_vector_displacement": func_use_vector_displacement,
+    "func_iris_brightness": func_iris_brightness,
+    "func_sss_skin": func_sss_skin,
+    "func_sss_hair": func_sss_hair,
+    "func_sss_teeth": func_sss_teeth,
+    "func_sss_tongue": func_sss_tongue,
+    "func_sss_eyes": func_sss_eyes,
+    "func_sss_default": func_sss_default,
+    "func_sss_falloff_saturated": func_sss_falloff_saturated,
+    "func_sss_radius_eyes_cycles": func_sss_radius_eyes_cycles,
+    "func_sss_radius_eyes_eevee": func_sss_radius_eyes_eevee,
+    "func_sss_radius_hair_cycles": func_sss_radius_hair_cycles,
+    "func_sss_radius_hair_eevee": func_sss_radius_hair_eevee,
+    "func_sss_radius_teeth_eevee": func_sss_radius_teeth_eevee,
+    "func_sss_radius_tongue_eevee": func_sss_radius_tongue_eevee,
+    "func_sss_radius_default_eevee": func_sss_radius_default_eevee,
+    "func_sss_radius_skin_cycles": func_sss_radius_skin_cycles,
+    "func_sss_radius_skin_eevee": func_sss_radius_skin_eevee,
+    "func_roughness_power": func_roughness_power,
+    "func_a": func_a,
+    "func_b": func_b,
+    "func_c": func_c,
+    "func_mul": func_mul,
+    "func_tiling": func_tiling,
+    "func_emission_scale": func_emission_scale,
+    "func_color_bytes": func_color_bytes,
+    "func_color_bytes_linear": func_color_bytes_linear,
+    "func_color_vector": func_color_vector,
+    "func_export_byte3": func_export_byte3,
+    "func_export_byte3_linear": func_export_byte3_linear,
+    "func_occlusion_range": func_occlusion_range,
+    "func_occlusion_strength": func_occlusion_strength,
+    "func_occlusion_contrast": func_occlusion_contrast,
+    "func_occlusion_color": func_occlusion_color,
+    "func_one_minus": func_one_minus,
+    "func_sqrt": func_sqrt,
+    "func_rpsqrt": func_rpsqrt,
+    "func_specular_value": func_specular_value,
+    "func_value_to_specular": func_value_to_specular,
+    "func_hair_direct_specular": func_hair_direct_specular,
+    "func_hair_anisotropic_strength": func_hair_anisotropic_strength,
+    "func_pow_2": func_pow_2,
+    "func_sclera_brightness": func_sclera_brightness,
+    "func_eye_tiling": func_eye_tiling,
+    "func_half": func_half,
+    "func_third": func_third,
+    "func_two_third": func_two_third,
+    "func_divide_1000": func_divide_1000,
+    "func_divide_100": func_divide_100,
+    "func_divide_10": func_divide_10,
+    "func_divide_200": func_divide_200,
+    "func_divide_5": func_divide_5,
+    "func_divide_2": func_divide_2,
+    "func_mul_1000": func_mul_1000,
+    "func_mul_100": func_mul_100,
+    "func_mul_10": func_mul_10,
+    "func_mul_5": func_mul_5,
+    "func_mul_2": func_mul_2,
+    "func_brightness": func_brightness,
+    "func_export_brightness": func_export_brightness,
+    "func_saturation": func_saturation,
+    "func_export_saturation": func_export_saturation,
+    "func_brightness_mod": func_brightness_mod,
+    "func_export_brightness_mod": func_export_brightness_mod,
+    "func_saturation_mod": func_saturation_mod,
+    "func_export_saturation_mod": func_export_saturation_mod,
+    "func_get_eye_depth": func_get_eye_depth,
+    "func_export_eye_depth": func_export_eye_depth,
+    "func_set_eye_depth": func_set_eye_depth,
+    "func_set_parallax_iris_depth": func_set_parallax_iris_depth,
+    "func_set_parallax_pupil_scale": func_set_parallax_pupil_scale,
+    "func_index_f0": func_index_f0,
+    "func_index_f1": func_index_f1,
+    "func_index_f2": func_index_f2,
+    "func_index_b0": func_index_b0,
+    "func_index_b1": func_index_b1,
+    "func_index_b2": func_index_b2,
+    "func_export_combine_xyz": func_export_combine_xyz,
+    "func_normal_strength": func_normal_strength,
+    "func_skin_normal_strength": func_skin_normal_strength,
+    "func_micro_normal_strength": func_micro_normal_strength,
+    "func_set_occlusion_inv_contrast": func_set_occlusion_inv_contrast,
+    "func_get_occlusion_inv_contrast": func_get_occlusion_inv_contrast,
+    "func_set_occlusion_contrast": func_set_occlusion_contrast,
+    "func_get_occlusion_contrast": func_get_occlusion_contrast,
+    "func_invert": func_invert,
+    "func_eye_invert": func_eye_invert,
+    "func_to_bool": func_to_bool,
+    "func_from_bool": func_from_bool,
+}
+
+
+def fetch_func(func):
+    if func in FUNC_DICT:
+        return FUNC_DICT[func]
+    return None
+
 
 #
 # End Prop matrix eval, parameter conversion functions

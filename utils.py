@@ -2716,6 +2716,10 @@ def stop_now():
     raise Exception("STOP!")
 
 
+def trace_now():
+    traceback.print_stack()
+
+
 def object_world_location(obj : bpy.types.Object, delta = None):
     location = obj.location.copy()
     if delta:
