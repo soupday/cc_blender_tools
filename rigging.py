@@ -803,7 +803,7 @@ def set_rigify_params(meta_rig):
             pose_bone = bones.get_pose_bone(meta_rig, bone_name)
             if pose_bone:
                 try:
-                    exec(f"pose_bone.rigify_parameters.{bone_param} = bone_value", None, locals())
+                    setattr(pose_bone.rigify_parameters, bone_param, bone_value)
                 except:
                     pass
 

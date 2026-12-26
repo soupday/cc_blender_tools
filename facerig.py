@@ -2194,7 +2194,7 @@ class TCurve():
         self.frames = frame
         self.length = len(self.points)
 
-    def eval(self, frame, start=0):
+    def eval_curve(self, frame, start=0):
         for i in range(start, self.length):
             f, v = self.points[i]
             if frame <= f or frame >= self.frames:
@@ -2213,7 +2213,7 @@ class TCurve():
         j = 0
         for i in range(0, num_frames):
             fcurve_data[i * 2] = i + 1
-            v, j = self.eval(i + 0.5, j)
+            v, j = self.eval_curve(i + 0.5, j)
             fcurve_data[i * 2 + 1] = v * mod
         fcurve.keyframe_points.clear()
         fcurve.keyframe_points.add(num_frames)

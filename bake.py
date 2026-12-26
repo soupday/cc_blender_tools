@@ -138,7 +138,7 @@ def prep_bake(context, mat: bpy.types.Material=None, samples=BAKE_SAMPLES, image
 
 def get_context_setting(context, settings, path):
     try:
-        settings[path] = eval(f"context.{path}", None, locals())
+        settings[path] = getattr(context, path)
     except: ...
     #except Exception as e:
     #    utils.log_warn(f"context setting: {path} not found!")
@@ -146,7 +146,7 @@ def get_context_setting(context, settings, path):
 
 def set_context_setting(context, settings, path):
     try:
-        exec(f"context.{path} = settings[path]", None, locals())
+        setattr(context, path, settings[path])
     except: ...
     #except Exception as e:
     #    utils.log_warn(f"context setting: {path} not found!")
@@ -3201,9 +3201,7 @@ def get_target_map_suffix(suffix):
 
 
 def get_int_prop_by_name(props, prop_name):
-    scope = locals()
-    prop_val = eval("props." + prop_name)
-    return int(prop_val)
+    return int(getattr(props, "prop_name"))
 
 
 def get_max_texture_size(mat, mat_cache, tex_list, input_list):

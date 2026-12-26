@@ -736,7 +736,7 @@ def restore_export(export_changes : list):
 def get_prop_value(mat_cache, prop_name, default):
     parameters = mat_cache.parameters
     try:
-        return eval("parameters." + prop_name, None, locals())
+        return getattr(parameters, prop_name)
     except:
         return default
 

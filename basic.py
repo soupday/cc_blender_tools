@@ -463,19 +463,22 @@ def update_basic_material(mat, mat_cache, prop):
                     prop_socket = prop_info[1]
 
                     try:
+                        prop_value = getattr(parameters, prop_name)
                         if len(prop_info) > 5:
-                            prop_eval = prop_info[5]
-                        else:
-                            prop_eval = "parameters." + prop_name
-
-                        prop_value = eval(prop_eval, None, scope)
+                            func = prop_info[5]
+                            if func == "func_divide_1000":
+                                prop_value = func_divide_1000(prop_value)
 
                         if prop_dir == "IN":
                             nodeutils.set_node_input_value(node, prop_socket, prop_value)
                         elif prop_dir == "OUT":
                             nodeutils.set_node_output_value(node, prop_socket, prop_value)
                     except Exception as e:
-                        utils.log_error("update_basic_materials(): Unable to evaluate or set: " + prop_eval, e)
+                        utils.log_error("update_basic_materials(): Unable to evaluate or set: parameters.{prop_name}", e)
+
+
+def func_divide_1000(cc, v):
+    return v / 1000.0
 
 
 def init_basic_default(chr_cache):
@@ -488,11 +491,10 @@ def init_basic_default(chr_cache):
         prop_default = prop_info[4]
 
         try:
-            prop_eval = "parameters." + prop_name + " = " + str(prop_default)
-            exec(prop_eval, None, locals())
+            setattr(parameters, prop_name, prop_default)
 
         except Exception as e:
-            utils.log_error("init_basic_default(): Unable to set: " + prop_eval, e)
+            utils.log_error(f"init_basic_default(): Unable to set: parameters.{prop_name} = {prop_default}", e)
 
     if chr_cache.is_actor_core():
         chr_cache.basic_parameters.default_ao = 0.2
