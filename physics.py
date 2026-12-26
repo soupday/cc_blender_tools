@@ -939,6 +939,8 @@ def begin_paint_weight_map(context, chr_cache):
                 bpy.context.scene.tool_settings.image_paint.mode = 'IMAGE'
                 bpy.context.scene.tool_settings.image_paint.canvas = weight_map
                 bpy.context.scene.tool_settings.image_paint.seam_bleed = 8
+                bpy.context.scene.tool_settings.paint_mode.canvas_image = weight_map
+                bpy.context.scene.tool_settings.paint_mode.canvas_source = "MATERIAL"
                 if shading:
                     shading.type = 'SOLID'
 

@@ -44,6 +44,8 @@ Links
 - Fix to Blender 5.3 FaceRig generation error.
 - Added (disable) verify mesh import option.
 - Fix to physics weight map paint.
+- Json parameters sanitized.
+- Updated parameter functions.
 
 ### 2.4.4
 - Detects newly introduced object name duplication suffix on accessories.
