@@ -25,7 +25,8 @@ WRINKLE_STRENGTH_VAR = "str"
 WRINKLE_CURVES_PROP = "wrinkle_curves"
 WRINKLE_CURVE_PROP_OLD = "wrinkle_curve"
 WRINKLE_CURVE_PREFIX = "crv"
-WRINKLE_VAR_PREFIX = "var"
+# Driver expressions are limited to 255 characters in Blender.
+WRINKLE_VAR_PREFIX = "v"
 WRINKLE_REGION_PREFIX = "reg"
 
 def get_wrinkle_shader_node(mat):
@@ -381,12 +382,14 @@ def get_driver_expression(obj, mat, rule_name, wrinkle_defs : dict, var_defs : l
                 elif func == "ADD":
                     var_code += "+"
 
+            # Nine significant digits suffice for Blender's float values and
+            # avoid exhausting the expression buffer with float repr artifacts.
             if range_min == 0 and range_max == 1:
                 var_range_expr = f"{var_name}"
             elif range_min == 0:
-                var_range_expr = f"{range_max * weight}*{var_name}"
+                var_range_expr = f"{range_max * weight:.9g}*{var_name}"
             else:
-                var_range_expr = f"({range_min * weight}+({range_max * weight}-{range_min * weight})*{var_name})"
+                var_range_expr = f"({range_min * weight:.9g}+({range_max * weight:.9g}-{range_min * weight:.9g})*{var_name})"
 
             var_code += var_range_expr
 
