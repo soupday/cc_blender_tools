@@ -682,7 +682,7 @@ def cloth_physics_available(chr_cache, obj, mat):
             # but re-enabled in the physics panel,
             # correct the object cache setting:
             if obj_cache.cloth_physics == "OFF":
-                obj_cache.cloth_physics == "ON"
+                obj_cache.cloth_physics = "ON"
         return True
 
     return False
